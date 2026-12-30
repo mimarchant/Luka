@@ -3,6 +3,7 @@ import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { Movement } from '../src/ledger.ts'
 
 export const movements = sqliteTable('movements', {
+  purchaseTime: text('purchase_time'),
   id: text('id').primaryKey(),
   date: text('date').notNull(),
   merchant: text('merchant').notNull(),
@@ -12,6 +13,14 @@ export const movements = sqliteTable('movements', {
 })
 
 export const inbox = sqliteTable('inbox', {
+  status: text('status').notNull().default('received'),
+  date: text('date'),
+  merchant: text('merchant'),
+  amount: integer('amount'),
+  method: text('method'),
+  category: text('category'),
+  reason: text('reason'),
+  purchaseTime: text('purchase_time'),
   emailId: text('email_id').primaryKey(),
   receivedAt: integer('received_at')
     .notNull()

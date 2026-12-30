@@ -18,7 +18,10 @@ export function monthList() {
   })
 }
 export async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch('/api/movements' + path, {
+  return api<T>('/movements' + path, method, body)
+}
+export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch('/api' + path, {
     method,
     cache: 'no-store',
     redirect: 'error',

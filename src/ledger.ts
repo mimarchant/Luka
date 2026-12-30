@@ -16,6 +16,7 @@ export interface Movement {
   amount: number
   category: Category | 'Ingreso'
   method: string
+  purchaseTime?: string | null
 }
 
 export function summarize(rows: Movement[]) {

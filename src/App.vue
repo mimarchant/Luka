@@ -12,6 +12,7 @@ import {
   EyeOff,
 } from '@lucide/vue'
 import { useLedger } from './store'
+import ImportInbox from './components/ImportInbox.vue'
 import NewEntry from './components/NewEntry.vue'
 import Balance from './components/Balance.vue'
 import Breakdown from './components/Breakdown.vue'
@@ -47,7 +48,8 @@ const tabs = [
           </button>
         </nav>
         <div class="flex items-center gap-2">
-          <span class="demo">{{ store.isPrivate ? 'Privado' : 'Datos de prueba' }}</span>
+          <ImportInbox v-if="store.isPrivate" />
+          <span v-else class="demo">Datos de prueba</span>
           <button
             class="icon"
             :aria-label="store.hidden ? 'Mostrar montos' : 'Ocultar montos'"
