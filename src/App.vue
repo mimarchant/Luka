@@ -12,7 +12,7 @@ import {
   EyeOff,
 } from '@lucide/vue'
 import { useLedger } from './store'
-import { months } from './demo'
+import NewEntry from './components/NewEntry.vue'
 import Balance from './components/Balance.vue'
 import Breakdown from './components/Breakdown.vue'
 import Movements from './components/Movements.vue'
@@ -47,7 +47,7 @@ const tabs = [
           </button>
         </nav>
         <div class="flex items-center gap-2">
-          <span class="demo">Datos de prueba</span>
+          <span class="demo">{{ store.isPrivate ? 'Privado' : 'Datos de prueba' }}</span>
           <button
             class="icon"
             :aria-label="store.hidden ? 'Mostrar montos' : 'Ocultar montos'"
@@ -69,16 +69,17 @@ const tabs = [
     <main class="wrap">
       <div class="heading flex items-center justify-between gap-2 flex-wrap">
         <h1>{{ store.page }}</h1>
+        <NewEntry v-if="store.isPrivate && !store.loading && !store.loadError" />
         <div class="period flex items-center">
           <button aria-label="Mes anterior" :disabled="store.month === 0" @click="store.month--">
             <ChevronLeft :size="17" />
           </button>
           <span class="flex gap-2 items-center justify-center" aria-live="polite"
-            ><CalendarDays :size="16" />{{ months[store.month] }}</span
+            ><CalendarDays :size="16" />{{ store.months[store.month] }}</span
           >
           <button
             aria-label="Mes siguiente"
-            :disabled="store.month === months.length - 1"
+            :disabled="store.month === store.months.length - 1"
             @click="store.month++"
           >
             <ChevronRight :size="17" />
@@ -88,7 +89,14 @@ const tabs = [
       <p v-if="store.storageError" role="alert">
         Los cambios solo se mantendrán hasta que recargues la página.
       </p>
-      <div v-if="store.page === 'Resumen'" class="dashboard">
+      <p v-if="store.loading" role="status" class="panel">Cargando movimientos…</p>
+      <section v-else-if="store.loadError" role="alert" class="panel">
+        <h2>No pudimos cargar tus movimientos</h2>
+        <p>Revisa tu conexión o vuelve a iniciar sesión.</p>
+        <button class="link" @click="store.refresh">Reintentar</button> ·
+        <a class="link" href="/">Volver a entrar</a>
+      </section>
+      <div v-else-if="store.page === 'Resumen'" class="dashboard">
         <Balance />
         <Breakdown />
         <Movements compact />

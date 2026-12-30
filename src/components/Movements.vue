@@ -37,13 +37,20 @@ function amount(row: Movement) {
   return (row.amount > 0 && !store.hidden ? '+' : '') + store.money(row.amount)
 }
 async function detail(row: Movement) {
+  error.value = false
   selected.value = row
   await nextTick()
   dialog.value?.showModal()
 }
-function change(id: string, category: Category) {
-  store.edits[id] = category
-  dialog.value?.close()
+const error = ref(false)
+async function change(id: string, category: Category) {
+  error.value = false
+  try {
+    await store.change(id, category)
+    dialog.value?.close()
+  } catch {
+    error.value = true
+  }
 }
 </script>
 <template>
@@ -69,7 +76,8 @@ function change(id: string, category: Category) {
         <option v-for="name in [...categoryNames, 'Ingreso']" :key="name">{{ name }}</option>
       </select>
     </div>
-    <p v-if="!rows.length" class="py-10 text-center">
+    <p v-if="!store.rows.length" class="py-10 text-center">Aún no hay movimientos este mes.</p>
+    <p v-else-if="!rows.length" class="py-10 text-center">
       Sin resultados.
       <button class="link" @click="store.navigate('Movimientos')">Limpiar filtros</button>
     </p>
@@ -82,7 +90,7 @@ function change(id: string, category: Category) {
       <span class="badge" :style="{ '--color': color(row) }"
         ><component :is="icons[row.category]" :size="20"
       /></span>
-      <span class="grow"
+      <span class="grow wrap-anywhere"
         >{{ row.merchant
         }}<small>{{ row.category }} · {{ dateFormat.format(new Date(row.date)) }}</small></span
       >
@@ -99,7 +107,8 @@ function change(id: string, category: Category) {
         </div>
         <small>{{ selected.method }} · {{ selected.date.split('-').reverse().join('/') }}</small>
         <b class="block text-3xl my-5">{{ amount(selected) }}</b>
-        <fieldset v-if="selected.amount < 0">
+        <p role="alert" v-if="error">No se pudo guardar. Revisa la conexión.</p>
+        <fieldset :disabled="store.saving" v-if="selected.amount < 0">
           <legend>Categoría del gasto</legend>
           <div class="grid grid-cols-2 gap-2 mt-3">
             <button

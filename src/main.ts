@@ -5,7 +5,7 @@ import './style.css'
 
 createApp(App).use(createPinia()).mount('#app')
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.MODE === 'production' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {
     console.warn('No se pudo activar el modo sin conexión.')
   })
