@@ -160,3 +160,6 @@ vite.config.ts.timestamp-*
 .dev.vars*
 .wrangler/
 *.eml
+
+dist-private/
+wrangler.private.jsonc

@@ -1,8 +1,8 @@
 # Luka
 
-PWA personal para explorar los gastos del mes en pesos chilenos. Esta primera versión usa datos ficticios de octubre a diciembre de 2026. No hay integración bancaria, acceso a Gmail, Resend, autenticación ni sincronización entre dispositivos.
+PWA personal para explorar los gastos del mes en pesos chilenos. Hay dos versiones separadas. La demo predeterminada funciona sin conexión con datos ficticios de octubre a diciembre de 2026. El [modo privado](PRIVATE.md) usa Cloudflare Access y D1 para guardar movimientos manuales de una persona. La importación automática de compras aún está pendiente.
 
-## Desarrollo
+## Desarrollo de la demo
 
 Con Node.js 24, ejecuta `npm ci` y luego `npm run dev`. Para verificar la versión de producción, usa los siguientes comandos.
 
@@ -14,7 +14,7 @@ npm run preview
 
 El build comprueba TypeScript y genera `dist/`, incluido el service worker. Para instalar en el teléfono, sirve esa carpeta desde la raíz de un dominio HTTPS. En Safari del iPhone, elige Compartir → Agregar a Inicio. Abre la app con conexión antes de probar el modo sin conexión. El servidor de desarrollo no registra el service worker.
 
-## Cómo probar
+## Cómo probar la demo
 
 1. Cambia de mes y compara el saldo (ingresos menos gastos) con el desglose. El saldo representa el flujo neto de ese mes, sin arrastre del mes anterior.
 2. Pulsa una categoría para ver sus movimientos. Prueba la búsqueda con «cafe» y cambia el filtro.

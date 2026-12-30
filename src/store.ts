@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { demoMonth, months } from './demo'
+import { isPrivate, monthList, request, type Entry } from './private'
+import { demoMonth, months as demoLabels } from './demo'
 import { categoryNames, clp, matches, summarize, type Category, type Movement } from './ledger'
 
 function read(key: string) {
@@ -23,6 +24,8 @@ function overrides(): Record<string, Category> {
 }
 
 export const useLedger = defineStore('ledger', () => {
+  const periods = isPrivate ? monthList() : []
+  const months = isPrivate ? periods.map((item) => item.label) : demoLabels
   const month = ref(months.length - 1)
   const page = ref<'Resumen' | 'Movimientos' | 'Categorías'>('Resumen')
   const query = ref('')
@@ -44,11 +47,58 @@ export const useLedger = defineStore('ledger', () => {
   watch(hidden, (value) => save('hidden', value))
   watch(edits, (value) => save('categories', value), { deep: true })
 
-  const rows = computed(() =>
+  const demoRows = computed(() =>
     demoMonth(month.value).map((row) =>
       row.amount < 0 && edits.value[row.id] ? { ...row, category: edits.value[row.id] } : row,
     ),
   )
+  const saved = ref<Movement[]>([])
+  const rows = computed(() => (isPrivate ? saved.value : demoRows.value))
+  const loading = ref(false)
+  const loadError = ref(false)
+  const saving = ref(false)
+  let sequence = 0
+  async function refresh() {
+    const current = ++sequence
+    loading.value = true
+    loadError.value = false
+    saved.value = []
+    try {
+      const data = await request<Movement[]>('?month=' + periods[month.value].key)
+      if (current === sequence) saved.value = data
+    } catch {
+      if (current === sequence) loadError.value = true
+    } finally {
+      if (current === sequence) loading.value = false
+    }
+  }
+  if (isPrivate) watch(month, refresh, { immediate: true, flush: 'sync' })
+  async function change(id: string, category: Category) {
+    if (!isPrivate) {
+      edits.value[id] = category
+      return
+    }
+    saving.value = true
+    try {
+      const updated = await request<Movement>('/' + encodeURIComponent(id), 'PATCH', { category })
+      saved.value = saved.value.map((row) => (row.id === id ? updated : row))
+    } finally {
+      saving.value = false
+    }
+  }
+  async function add(entry: Entry) {
+    const index = periods.findIndex((period) => period.key === entry.date.slice(0, 7))
+    if (index < 0) throw new Error('invalid period')
+    saving.value = true
+    try {
+      await request<Movement>('', 'POST', entry)
+      navigate('Resumen')
+      if (month.value === index) await refresh()
+      else month.value = index
+    } finally {
+      saving.value = false
+    }
+  }
   const totals = computed(() => summarize(rows.value))
   const visible = computed(() => rows.value.filter((row) => matches(row, query.value, filter.value)))
   function money(value: number) {
@@ -67,7 +117,14 @@ export const useLedger = defineStore('ledger', () => {
     filter,
     hidden,
     dark,
-    edits,
+    months,
+    isPrivate,
+    refresh,
+    change,
+    add,
+    loading,
+    loadError,
+    saving,
     storageError,
     rows,
     totals,
