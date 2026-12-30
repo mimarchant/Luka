@@ -1,13 +1,15 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { and, desc, eq, lt, gte } from 'drizzle-orm'
+import { and, desc, eq, lt, gte, inArray } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { Webhook } from 'standardwebhooks'
 import { categories, type Category } from '../src/ledger.ts'
 import { authorized, type AccessConfig } from './auth.ts'
 import { inbox, movements } from './schema.ts'
 
-interface Bindings extends AccessConfig {
+import { receive, resolveImport, deliveredTo, fetchMessage, type ImportConfig } from './imports.ts'
+
+interface Bindings extends AccessConfig, ImportConfig {
   DB: D1Database
   ASSETS: Fetcher
   RESEND_WEBHOOK_SECRET?: string
@@ -32,7 +34,7 @@ function validDate(date: unknown): date is string {
   return Number.isFinite(instant.valueOf()) && instant.toISOString().slice(0, 10) === date
 }
 
-export function createApp(check = authorized) {
+export function createApp(check = authorized, read = fetchMessage) {
   const app = new Hono<{ Bindings: Bindings }>()
   app.onError((_, c) => c.json({ error: 'unavailable' }, 503, { 'Cache-Control': 'no-store' }))
   app.use('*', async (c, next) => {
@@ -51,16 +53,16 @@ export function createApp(check = authorized) {
         'webhook-id': c.req.header('svix-id') ?? '',
         'webhook-signature': c.req.header('svix-signature') ?? '',
         'webhook-timestamp': c.req.header('svix-timestamp') ?? '',
-      }) as { type?: string; data?: { email_id?: string; to?: unknown[] } }
+      }) as { type?: string; data?: { email_id?: string; to?: string[]; received_for?: string[] } }
     } catch {
       return c.body(null, 401)
     }
     if (event?.type !== 'email.received') return c.body(null, 204)
     const data = event.data
-    if (!Array.isArray(data?.to) || !data.to.includes(address)) return c.body(null, 204)
+    if (!data || !deliveredTo(data, address)) return c.body(null, 204)
     if (typeof data.email_id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(data.email_id))
       return c.body(null, 400)
-    await drizzle(c.env.DB).insert(inbox).values({ emailId: data.email_id }).onConflictDoNothing()
+    await receive(c.env, data.email_id, read)
     return c.body(null, 204)
   })
 
@@ -73,6 +75,28 @@ export function createApp(check = authorized) {
     await next()
   })
   app.use('/api/*', bodyLimit({ maxSize: 4096 }))
+  app.get('/api/imports', async (c) => {
+    const items = await drizzle(c.env.DB)
+      .select()
+      .from(inbox)
+      .where(inArray(inbox.status, ['review', 'unsupported']))
+      .orderBy(desc(inbox.receivedAt))
+      .limit(50)
+    return c.json(items)
+  })
+  app.post('/api/imports/:id', async (c) => {
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null)
+    if (!body || !(body.action === 'dismiss' || (body.action === 'confirm' && category(body.category))))
+      return c.body(null, 400)
+    const changed = await resolveImport(
+      c.env.DB,
+      c.req.param('id'),
+      body.action === 'dismiss' ? null : (body.category as Category),
+      body.remember === true,
+    )
+    if (!changed) return c.body(null, 409)
+    return c.json({ ok: true })
+  })
   app.get('/api/movements', async (c) => {
     const month = c.req.query('month') ?? ''
     if (!validMonth(month)) return c.body(null, 400)
@@ -80,7 +104,7 @@ export function createApp(check = authorized) {
       .select()
       .from(movements)
       .where(and(gte(movements.date, month + '-01'), lt(movements.date, month + '-32')))
-      .orderBy(desc(movements.date), desc(movements.id))
+      .orderBy(desc(movements.date), desc(movements.purchaseTime), desc(movements.id))
     return c.json(rows)
   })
   app.post('/api/movements', async (c) => {

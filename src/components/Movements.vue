@@ -105,7 +105,10 @@ async function change(id: string, category: Category) {
           <h2 id="merchant">{{ selected.merchant }}</h2>
           <button class="icon" aria-label="Cerrar" @click="dialog?.close()"><X :size="18" /></button>
         </div>
-        <small>{{ selected.method }} · {{ selected.date.split('-').reverse().join('/') }}</small>
+        <small
+          >{{ selected.method }} · {{ selected.date.split('-').reverse().join('/')
+          }}{{ selected.purchaseTime ? ' · ' + selected.purchaseTime : '' }}</small
+        >
         <b class="block text-3xl my-5">{{ amount(selected) }}</b>
         <p role="alert" v-if="error">No se pudo guardar. Revisa la conexión.</p>
         <fieldset :disabled="store.saving" v-if="selected.amount < 0">
