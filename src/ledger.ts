@@ -1,0 +1,48 @@
+export const categories = {
+  Hogar: '#17b398',
+  Alimentación: '#9883ef',
+  Transporte: '#ffac54',
+  Compras: '#589ef8',
+  Ocio: '#f57791',
+  Servicios: '#63cbe2',
+} as const
+export type Category = keyof typeof categories
+export const categoryNames = Object.keys(categories) as Category[]
+
+export interface Movement {
+  id: string
+  merchant: string
+  date: string
+  amount: number
+  category: Category | 'Ingreso'
+  method: string
+}
+
+export function summarize(rows: Movement[]) {
+  const income = rows.reduce((sum, row) => sum + Math.max(0, row.amount), 0)
+  const expenses = rows.reduce((sum, row) => sum - Math.min(0, row.amount), 0)
+  const breakdown = categoryNames
+    .map((name) => {
+      const items = rows.filter((row) => row.category === name && row.amount < 0)
+      const total = items.reduce((sum, row) => sum - row.amount, 0)
+      return { name, total, count: items.length, share: expenses ? total / expenses : 0 }
+    })
+    .sort((a, b) => b.total - a.total)
+  return { income, expenses, balance: income - expenses, breakdown }
+}
+
+const formatter = new Intl.NumberFormat('es-CL', { currency: 'CLP', style: 'currency' })
+export function clp(amount: number) {
+  return (amount < 0 ? '−' : '') + formatter.format(Math.abs(amount))
+}
+
+function normalize(text: string) {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+}
+
+export function matches(row: Movement, query: string, filter: string) {
+  return (
+    (!filter || row.category === filter) &&
+    normalize([row.merchant, row.method, row.category].join(' ')).includes(normalize(query))
+  )
+}
