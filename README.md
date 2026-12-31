@@ -1,6 +1,6 @@
 # Luka
 
-PWA personal para explorar los gastos del mes en pesos chilenos. Hay dos versiones separadas. La demo predeterminada funciona sin conexión con datos ficticios de octubre a diciembre de 2026. El [modo privado](PRIVATE.md) usa Cloudflare Access y D1 para guardar movimientos manuales de una persona. La bandeja de avisos procesa alertas de compra en CLP mediante Resend. El registro automático es opcional y requiere configuración externa.
+PWA personal para explorar los gastos del mes en pesos chilenos. Hay dos versiones separadas. La demo predeterminada funciona sin conexión con datos ficticios de octubre a diciembre de 2026. El [modo privado](PRIVATE.md) usa Google o Cloudflare Access y una base D1 para guardar movimientos manuales de una persona. La bandeja de avisos procesa alertas de compra en CLP mediante Resend. El registro automático es opcional y requiere configuración externa.
 
 ## Desarrollo de la demo
 

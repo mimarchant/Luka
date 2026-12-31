@@ -10,3 +10,9 @@ if (import.meta.env.MODE === 'production' && 'serviceWorker' in navigator) {
     console.warn('No se pudo activar el modo sin conexión.')
   })
 }
+
+if (import.meta.env.MODE === 'private') {
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) location.reload()
+  })
+}

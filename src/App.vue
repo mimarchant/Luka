@@ -10,6 +10,7 @@ import {
   Sun,
   Eye,
   EyeOff,
+  LogOut,
 } from '@lucide/vue'
 import { useLedger } from './store'
 import ImportInbox from './components/ImportInbox.vue'
@@ -64,6 +65,11 @@ const tabs = [
           >
             <component :is="store.dark ? Sun : Moon" :size="19" />
           </button>
+          <form v-if="store.isPrivate" action="/auth/logout" method="post">
+            <button type="submit" class="icon" aria-label="Cerrar sesión" title="Cerrar sesión">
+              <LogOut :size="18" />
+            </button>
+          </form>
         </div>
       </div>
     </header>
