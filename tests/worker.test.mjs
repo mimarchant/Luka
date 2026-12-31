@@ -260,3 +260,131 @@ test('auto mode requires a forwarded envelope and retains no raw email', async (
   assert.doesNotMatch(JSON.stringify(result), /Persona de prueba|\*\*\*\*0000/)
   assert.equal(result.merchant, 'LIDER')
 })
+
+const googleClient = '123456789-test.apps.googleusercontent.com'
+const googleOwner = 'luka-example@gmail.com'
+async function googleFixture() {
+  const { publicKey, privateKey } = await generateKeyPair('RS256')
+  // Even a valid fallback Access identity must not bypass Google.
+  const instance = createApp(
+    async () => true,
+    undefined,
+    async () => publicKey,
+  )
+  const config = {
+    DB: env.DB,
+    OWNER_EMAIL: googleOwner,
+    GOOGLE_CLIENT_ID: googleClient,
+    ASSETS: { fetch: async () => new Response('private app') },
+  }
+  const get = (url, cookie = '') => instance.request(origin + url, { headers: { cookie } }, config)
+  const page = await get('/')
+  const html = await page.text()
+  assert.equal(page.status, 200)
+  assert.match(page.headers.get('cache-control'), /no-store/)
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/)
+  assert.ok(html.includes(googleClient))
+  assert.ok(!html.includes(googleOwner))
+  const cookie = page.headers.get('set-cookie').split(';')[0]
+  const nonce = html.match(/data-challenge="([^"]+)"/)[1]
+  const claims = {
+    nonce,
+    sub: 'example-subject',
+    email: googleOwner,
+    email_verified: true,
+    iss: 'https://accounts.google.com',
+    aud: googleClient,
+    exp: Math.floor(Date.now() / 1000) + 120,
+  }
+  const token = (override = {}, key = privateKey) =>
+    new SignJWT({ ...claims, ...override }).setIssuedAt().setProtectedHeader({ alg: 'RS256' }).sign(key)
+  const post = (credential, challenge = cookie, from = origin, type = 'application/json') =>
+    instance.request(
+      origin + '/auth/google',
+      {
+        method: 'POST',
+        headers: { cookie: challenge, origin: from, 'content-type': type },
+        body: JSON.stringify({ credential }),
+      },
+      config,
+    )
+  return { config, get, post, token, cookie, instance }
+}
+
+test('Google sign-in is closed to other accounts, unverified identities and invalid challenges', async () => {
+  const { config, get, post, token, cookie } = await googleFixture()
+  for (const url of ['/api/movements?month=2026-12', '/api/imports', '/index.html', '/assets/app.js']) {
+    assert.equal((await get(url)).status, 401)
+  }
+  assert.equal((await get('/manifest.webmanifest')).status, 200)
+  for (const invalid of [
+    { email: 'someone-else@gmail.com' },
+    { email_verified: false },
+    { email_verified: 'true' },
+    { iss: origin },
+    { exp: 1 },
+    { aud: 'wrong' },
+    { azp: 'wrong' },
+    { nonce: 'wrong' },
+    { sub: '' },
+  ])
+    assert.equal((await post(await token(invalid))).status, 401)
+  const other = await generateKeyPair('RS256')
+  assert.equal((await post(await token({}, other.privateKey))).status, 401)
+  const credential = await token()
+  assert.equal((await post(credential, '')).status, 401)
+  assert.equal((await post(credential, cookie, 'https://example.net')).status, 403)
+  assert.equal((await post(credential, cookie, origin, 'text/plain')).status, 415)
+  assert.equal((await post('x'.repeat(17000))).status, 413)
+  config.OWNER_EMAIL = 'owner@example.org'
+  assert.equal((await get('/')).status, 401)
+  config.OWNER_EMAIL = googleOwner
+  config.GOOGLE_CLIENT_ID = ''
+  assert.equal((await get('/')).status, 401)
+})
+
+test('Google session is private, bound to one owner, one-time and revoked on logout', async () => {
+  const { config, get, post, token, instance } = await googleFixture()
+  const credential = await token()
+  const response = await post(credential)
+  assert.equal(response.status, 204)
+  const set = response.headers.getSetCookie().find((v) => v.startsWith('__Host-luka-session='))
+  for (const policy of ['HttpOnly', 'Path=/', 'Secure', 'SameSite=Lax', 'Max-Age=86400'])
+    assert.ok(set.includes(policy))
+  const cookie = set.split(';')[0]
+  const endpoint = '/api/movements?month=2026-10'
+  assert.equal((await get(endpoint, cookie)).status, 200)
+  assert.equal(await (await get('/', cookie)).text(), 'private app')
+  assert.equal((await get(endpoint, cookie + 'x')).status, 401)
+  assert.equal((await post(credential)).status, 401)
+  const savedSessions = JSON.stringify(
+    (await env.DB.prepare('SELECT * FROM google_sessions').all()).results,
+  )
+  for (const raw of [cookie.split('=')[1], googleOwner, credential])
+    assert.ok(!savedSessions.includes(raw))
+  config.OWNER_EMAIL = 'another@gmail.com'
+  assert.equal((await get(endpoint, cookie)).status, 401)
+  config.OWNER_EMAIL = googleOwner
+  const logout = (from) =>
+    instance.request(
+      origin + '/auth/logout',
+      { method: 'POST', headers: { origin: from, cookie } },
+      config,
+    )
+  assert.equal((await logout('https://example.net')).status, 403)
+  assert.equal((await get(endpoint, cookie)).status, 200)
+  assert.equal((await logout(origin)).status, 303)
+  assert.equal((await get(endpoint, cookie)).status, 401)
+  assert.equal((await post(credential)).status, 401)
+})
+
+test('Google session expiry is checked server-side', async () => {
+  const { get, post, token } = await googleFixture()
+  const reply = await post(await token())
+  const cookie = reply.headers
+    .getSetCookie()
+    .find((v) => v.startsWith('__Host-luka-session='))
+    .split(';')[0]
+  await env.DB.prepare('UPDATE google_sessions SET expires_at = 1').run()
+  assert.equal((await get('/api/imports', cookie)).status, 401)
+})

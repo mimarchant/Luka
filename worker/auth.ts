@@ -1,8 +1,8 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 
 export interface AccessConfig {
-  ACCESS_TEAM: string
-  ACCESS_AUD: string
+  ACCESS_TEAM?: string
+  ACCESS_AUD?: string
   OWNER_EMAIL: string
 }
 

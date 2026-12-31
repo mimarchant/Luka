@@ -1,3 +1,5 @@
+import { configured, login, signIn, signedIn, signOut } from './google.ts'
+import type { JWTVerifyGetKey } from 'jose'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { and, desc, eq, lt, gte, inArray } from 'drizzle-orm'
@@ -9,7 +11,8 @@ import { inbox, movements } from './schema.ts'
 
 import { receive, resolveImport, deliveredTo, fetchMessage, type ImportConfig } from './imports.ts'
 
-interface Bindings extends AccessConfig, ImportConfig {
+export interface Bindings extends AccessConfig, ImportConfig {
+  GOOGLE_CLIENT_ID?: string
   DB: D1Database
   ASSETS: Fetcher
   RESEND_WEBHOOK_SECRET?: string
@@ -34,7 +37,7 @@ function validDate(date: unknown): date is string {
   return Number.isFinite(instant.valueOf()) && instant.toISOString().slice(0, 10) === date
 }
 
-export function createApp(check = authorized, read = fetchMessage) {
+export function createApp(check = authorized, read = fetchMessage, googleKeys?: JWTVerifyGetKey) {
   const app = new Hono<{ Bindings: Bindings }>()
   app.onError((_, c) => c.json({ error: 'unavailable' }, 503, { 'Cache-Control': 'no-store' }))
   app.use('*', async (c, next) => {
@@ -66,8 +69,39 @@ export function createApp(check = authorized, read = fetchMessage) {
     return c.body(null, 204)
   })
 
+  // Do not combine providers or fall back to another one on an invalid configuration.
+  app.post(
+    '/auth/google',
+    bodyLimit({ maxSize: 16384, onError: (c) => c.body(null, 413) }),
+    async (c) => {
+      if (!configured(c.env)) return c.body(null, 401)
+      if (c.req.header('origin') !== new URL(c.req.url).origin) return c.body(null, 403)
+      if (c.req.header('content-type')?.split(';')[0] !== 'application/json') return c.body(null, 415)
+      return signIn(c, googleKeys)
+    },
+  )
+  app.post('/auth/logout', async (c) => {
+    if (c.req.header('origin') !== new URL(c.req.url).origin) return c.body(null, 403)
+    if (c.env.GOOGLE_CLIENT_ID === undefined) return c.redirect('/cdn-cgi/access/logout', 303)
+    if (!configured(c.env)) return c.body(null, 401)
+    return signOut(c)
+  })
+  const icons = new Set([
+    '/luka.svg',
+    '/manifest.webmanifest',
+    '/apple-touch-icon.png',
+    '/icon-192.png',
+    '/icon-512.png',
+  ])
   app.use('*', async (c, next) => {
-    if (!(await check(c.env, c.req.header('Cf-Access-Jwt-Assertion')))) return c.body(null, 401)
+    if (c.env.GOOGLE_CLIENT_ID !== undefined) {
+      if (!configured(c.env)) return c.body(null, 401)
+      if (c.req.method === 'GET' && icons.has(c.req.path)) return c.env.ASSETS.fetch(c.req.raw)
+      if (!(await signedIn(c))) {
+        if (c.req.method === 'GET' && c.req.path === '/') return login(c)
+        return c.body(null, 401)
+      }
+    } else if (!(await check(c.env, c.req.header('Cf-Access-Jwt-Assertion')))) return c.body(null, 401)
     if (!['GET', 'HEAD'].includes(c.req.method)) {
       if (c.req.header('origin') !== new URL(c.req.url).origin) return c.body(null, 403)
       if (c.req.header('content-type')?.split(';')[0] !== 'application/json') return c.body(null, 415)

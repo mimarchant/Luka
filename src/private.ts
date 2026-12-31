@@ -29,6 +29,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: JSON.stringify(body),
   })
+  if (response.status === 401) window.location.replace('/')
   if (!response.ok) throw new Error('request failed')
   return response.json()
 }

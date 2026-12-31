@@ -1,6 +1,6 @@
 # Modo privado de Luka
 
-Un Worker sirve la interfaz y la API en el mismo origen. Usa una base D1 y una identidad de Cloudflare Access por instalación. Cambiar el propietario sin cambiar la base daría acceso al historial anterior.
+Un Worker sirve la interfaz y la API en el mismo origen. Usa una base D1 y una identidad de Google o Cloudflare Access por instalación. Cambiar el propietario sin cambiar la base daría acceso al historial anterior.
 
 ## Validación local
 
@@ -8,7 +8,19 @@ Con Node 24, ejecuta `npm ci`, `npm test`, `npm run db:local` y `npm run check:w
 
 La demo usa `npm run dev` o `npm run build` y tiene su propio service worker. Usa un origen nuevo para la versión privada y evita publicar `dist-private/` como sitio estático. Esta versión necesita conexión y no registra un service worker. El navegador guarda preferencias de tema y visibilidad. Los movimientos privados se mantienen en memoria durante la sesión de la página y se guardan en D1.
 
-## Instalación en Cloudflare
+## Inicio de sesión con Google en Workers
+
+Para una instalación personal con Gmail puedes usar el botón de Google y el Worker sin contratar Zero Trust. El inicio de sesión solo confirma la identidad y es independiente del reenvío de alertas.
+
+1. Crea una base D1 exclusiva para Luka si todavía no la tienes. Configura el ID en una copia privada de `wrangler.jsonc` y habilita `workers_dev` para la URL de producción si usas ese dominio. Mantén `preview_urls` en falso y `run_worker_first` en verdadero. Aplica las migraciones de D1 hasta `0003_google_sessions.sql` antes de habilitar Google.
+2. En [Google Auth Platform](https://console.cloud.google.com/auth/overview) usa un proyecto personal, una audiencia externa de prueba y un cliente OAuth de tipo **Aplicación web**. Añade la cuenta propietaria como usuario de prueba. En **Orígenes autorizados de JavaScript** registra solo el origen HTTPS exacto de producción, sin ruta ni barra final. El botón usa una ventana emergente. No requiere URI de redirección, secreto de cliente ni permisos de la API de Gmail.
+3. En el Worker de producción configura `OWNER_EMAIL` como secreto con la dirección completa de Gmail. Añade `GOOGLE_CLIENT_ID` con el ID público del cliente web. Usa variables de ejecución del Worker. No pongas datos personales en Git, el frontend ni los registros.
+4. Compila con `npm run build:private`. Si despliegas desde el equipo usa `npx wrangler deploy --keep-vars --config wrangler.private.jsonc`. Si tienes Workers Builds, confirma que el despliegue desde main mantiene las variables y la base de producción.
+5. En una ventana privada comprueba que la raíz muestra el botón de Google, que `/api/imports` sin sesión devuelve 401 y que una cuenta ajena no puede entrar. Entra con la cuenta autorizada y prueba **Cerrar sesión**. Si falla la ventana emergente en el teléfono, comprueba que el navegador permite abrirla en ese origen.
+
+El Worker verifica la firma de Google, el emisor, la audiencia, la vigencia, el desafío de un solo uso y la dirección Gmail verificada. Solo se sirve públicamente la pantalla de inicio, el manifiesto y sus iconos. El webhook conserva su propia validación de firma. La sesión dura 24 horas, se revoca al salir y usa una cookie HttpOnly y Secure. D1 guarda el hash asociado a la sesión, el desafío consumido, el vencimiento y la revocación. Los registros vencidos se limpian al iniciar otra sesión. No se almacena la credencial de Google. Si se define `GOOGLE_CLIENT_ID`, Luka solo usa Google. Si el valor es inválido, el acceso queda cerrado.
+
+## Alternativa con Cloudflare Access
 
 1. Selecciona una cuenta con Wrangler. Crea una base exclusiva con `npx wrangler d1 create luka`. Copia `wrangler.jsonc` a `wrangler.private.jsonc` (ignorado por Git), reemplaza el identificador de ceros por el ID de D1 y configura un dominio propio mediante `routes` con `custom_domain: true`. Conserva `run_worker_first` y los accesos alternativos deshabilitados.
 2. Protege todo el dominio en Cloudflare Access con una aplicación self-hosted y una política Allow limitada al correo del propietario. En la configuración privada añade `vars` con `ACCESS_TEAM` (solo el subdominio del equipo), `ACCESS_AUD` (Audience de esa aplicación) y `OWNER_EMAIL`. Nunca uses variables VITE para estos valores. El Worker exige firma RS256, emisor, audiencia, expiración, sujeto y correo autorizado.
@@ -17,7 +29,7 @@ La demo usa `npm run dev` o `npm run build` y tiene su propio service worker. Us
 
 ## Recepción de eventos de Resend
 
-El endpoint POST `/hooks/resend` queda inactivo sin configuración. Para probarlo, registra el evento `email.received` en Resend y configura el secreto de firma con `npx wrangler secret put RESEND_WEBHOOK_SECRET --config wrangler.private.jsonc` y el destinatario exacto con `npx wrangler secret put RESEND_INBOX --config wrangler.private.jsonc`. En Access exceptúa exclusivamente la ruta exacta del webhook del inicio de sesión interactivo. El Worker valida la firma Svix sobre el cuerpo original y la marca de tiempo. No excluyas el dominio entero ni la API.
+El endpoint POST `/hooks/resend` queda inactivo sin configuración. Para probarlo, registra el evento `email.received` en Resend y configura el secreto de firma con `npx wrangler secret put RESEND_WEBHOOK_SECRET --config wrangler.private.jsonc` y el destinatario exacto con `npx wrangler secret put RESEND_INBOX --config wrangler.private.jsonc`. Si usas Cloudflare Access, exceptúa exclusivamente la ruta exacta del webhook del inicio de sesión interactivo. El Worker valida la firma Svix sobre el cuerpo original y la marca de tiempo. No excluyas el dominio entero ni la API.
 
 ### Configurar la lectura de compras
 
