@@ -1,4 +1,4 @@
-export { classify, parseNotice, parsePurchase } from '../src/notice.ts'
+export { classify, noticeKind, parseNotice, parsePurchase } from '../src/notice.ts'
 
 // Treat HTML as untrusted input. Never render it or request its linked resources.
 export function plainText(html: string) {

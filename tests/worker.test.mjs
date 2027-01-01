@@ -249,6 +249,7 @@ test('signed forwarded mail, review, auto mode, duplicates and recovery', async 
     )
   assert.equal((await retry('never-received')).status, 409)
   mail.from = config.BANK_SENDER
+  mail.subject = 'Compra con Tarjeta de Crédito'
   mail.text =
     'Se ha realizado una compra por $8.550 con Tarjeta de Crédito ****0000 en JUMBO el 12/04/2025 16:12.'
   assert.equal((await retry('wrong-sender')).status, 200)
@@ -475,12 +476,14 @@ test('transfers need a date, advances stay in review, and beneficiary details st
     ...env,
     RESEND_API_KEY: 'test',
     BANK_SENDER: 'bank@example.org',
+    BANK_TRANSFER_SENDER: 'transfers@example.org',
     BANK_IMPORT_MODE: 'auto',
   }
   const sample = { from: config.BANK_SENDER, received_for: [env.RESEND_INBOX], to: [env.OWNER_EMAIL] }
   await receive(config, 'transfer', async (id) => ({
     ...sample,
     id,
+    from: config.BANK_TRANSFER_SENDER,
     subject: 'Comprobante de Transferencia a terceros',
     text: 'Has realizado una Transferencia a terceros en forma exitosa con el siguiente detalle: Origen Cuenta 0000 Destino Nombre y Apellido Persona Ficticia Rut 00000000-0 Monto\t$8.200 Mensaje Dato privado',
   }))
@@ -555,6 +558,8 @@ test('only the owner sees delivery state, without mail credentials or addresses'
   assert.equal(delivery.automatic, false)
   assert.equal(delivery.receiving, true)
   assert.equal(delivery.reading, true)
+  assert.equal(delivery.transferSender, false)
+  assert.equal((await get({ BANK_TRANSFER_SENDER: 'transfer@example.org' })).transferSender, true)
   assert.equal(
     delivery.lastReceived,
     await env.DB.prepare('SELECT MAX(received_at) AS last FROM inbox').first('last'),
@@ -631,4 +636,53 @@ test('Resend HTTP failures expose only status and the same email can be retried 
       .first(),
     null,
   )
+})
+
+test('each sender is restricted to its own notices and rejected messages stay retriable', async () => {
+  const { receive } = await import('../worker/imports.ts')
+  const { samples } = await import('../src/notice.ts')
+  const config = {
+    ...env,
+    RESEND_API_KEY: 'fake',
+    BANK_SENDER: 'notices@example.org',
+    BANK_TRANSFER_SENDER: 'receipts@example.org',
+  }
+  async function deliver(id, from, sample, params = config) {
+    await receive(params, id, async () => ({
+      id,
+      from,
+      ...sample,
+      received_for: [config.RESEND_INBOX],
+      to: [config.OWNER_EMAIL],
+    }))
+    return env.DB.prepare('SELECT * FROM inbox WHERE email_id=?').bind(id).first()
+  }
+  const [account, credit, , transfer] = samples
+  for (const [i, sample] of [account, credit].entries()) {
+    const bad = await deliver('pair-' + i, config.BANK_TRANSFER_SENDER, sample)
+    assert.equal(bad.reason, 'sender_changed')
+    assert.equal(bad.amount, null)
+    const ok = await deliver('pair-' + i, 'Bank <NOTICES@example.org>', sample)
+    assert.equal(ok.status, 'review')
+    assert.equal(ok.method, i ? 'Crédito' : 'Cuenta')
+  }
+  const missing = await deliver('receipt', config.BANK_SENDER, transfer, {
+    ...config,
+    BANK_TRANSFER_SENDER: ' ',
+  })
+  assert.equal(missing.reason, 'transfer_unconfigured')
+  assert.equal(missing.merchant, null)
+  for (const sender of [config.BANK_SENDER, 'receipts@example.org.invalid', 'Bank <other@example.org>']) {
+    const rejected = await deliver('receipt', sender, transfer)
+    assert.equal(rejected.reason, 'sender_changed')
+    assert.equal(rejected.amount, null)
+  }
+  const ok = await deliver('receipt', config.BANK_TRANSFER_SENDER, transfer)
+  assert.equal(ok.status, 'review')
+  assert.equal(ok.method, 'Transferencia')
+  assert.equal(ok.date, null)
+  assert.equal(ok.amount, -2500)
+  const mixed = await deliver('mixed', config.BANK_TRANSFER_SENDER, { ...transfer, text: credit.text })
+  assert.equal(mixed.status, 'unsupported')
+  assert.equal(mixed.amount, null)
 })

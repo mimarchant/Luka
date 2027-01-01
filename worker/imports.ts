@@ -2,13 +2,14 @@ import { and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { fetchMessage, ReadFailure, type Received } from './resend.ts'
 import { inbox } from './schema.ts'
-import { parseNotice, plainText } from './purchase.ts'
+import { noticeKind, parseNotice, plainText } from './purchase.ts'
 
 export interface ImportConfig {
   DB: D1Database
   RESEND_API_KEY?: string
   RESEND_INBOX?: string
   BANK_SENDER?: string
+  BANK_TRANSFER_SENDER?: string
   BANK_IMPORT_MODE?: string
   OWNER_EMAIL: string
 }
@@ -26,7 +27,7 @@ export function deliveredTo(mail: Pick<Received, 'received_for' | 'to'>, address
 function senderMatches(from: string, expected: string) {
   if (typeof from !== 'string') return false
   const address = /^[^<>@,]*<([^<>]+)>$/.exec(from.trim())?.[1] ?? from.trim()
-  return address.toLowerCase() === expected.toLowerCase()
+  return address.toLowerCase() === expected.trim().toLowerCase()
 }
 
 // Both actions are conditional on the same pending state in a D1 transaction.
@@ -96,7 +97,8 @@ export async function processPending(env: ImportConfig, id: string, read = fetch
     await db.update(inbox).set({ reason }).where(pending)
     return true
   }
-  if (!env.RESEND_API_KEY || !env.BANK_SENDER || !env.RESEND_INBOX) return flag('unconfigured')
+  if (!env.RESEND_API_KEY?.trim() || !env.BANK_SENDER?.trim() || !env.RESEND_INBOX)
+    return flag('unconfigured')
 
   // Transient failures leave the row retriable. No message body or headers go to D1.
   let mail: Received
@@ -109,7 +111,10 @@ export async function processPending(env: ImportConfig, id: string, read = fetch
     throw failure
   }
   if (mail?.id !== id || !deliveredTo(mail, env.RESEND_INBOX)) return flag('mismatch')
-  if (!senderMatches(mail.from, env.BANK_SENDER)) return flag('sender_changed')
+  const transfer = noticeKind(mail.subject) === 'Transferencia'
+  const expected = transfer ? env.BANK_TRANSFER_SENDER : env.BANK_SENDER
+  if (!expected?.trim()) return flag('transfer_unconfigured')
+  if (!senderMatches(mail.from, expected)) return flag('sender_changed')
   const raw = mail.text?.trim() || plainText(mail.html ?? '')
   const purchase = parseNotice(raw, mail.subject)
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago' }).format(new Date())

@@ -49,9 +49,22 @@ export function parsePurchase(raw: string) {
   }
 }
 
+export function noticeKind(subject: string) {
+  if (typeof subject !== 'string') return null
+  const title = subject.normalize('NFC').trim().replace(/\s+/g, ' ')
+  if (/^Cargo en Cuenta$/i.test(title)) return 'Cuenta'
+  if (/^Compra con Tarjeta de Cr[eé]dito$/i.test(title)) return 'Crédito'
+  if (/^Compra con Tarjeta de D[eé]bito$/i.test(title)) return 'Débito'
+  if (/^Avance con Tarjeta de Cr[eé]dito$/i.test(title)) return 'Avance'
+  if (/^Comprobante de Transferencia a terceros$/i.test(title)) return 'Transferencia'
+  return null
+}
+
 // A transfer receipt contains beneficiary identifiers and a free-form message.
 // Only extract the amount. Never infer its date from delivery time.
 export function parseNotice(raw: string, subject: string) {
+  const kind = noticeKind(subject)
+  if (!kind) return null
   const body = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
   if (
     body.length > 50000 ||
@@ -60,7 +73,7 @@ export function parseNotice(raw: string, subject: string) {
     return null
   if (/\btransferencia\b/i.test(body)) {
     if (
-      !/^Comprobante de Transferencia a terceros$/i.test(subject.trim()) ||
+      kind !== 'Transferencia' ||
       !/has realizado una transferencia a terceros en forma exitosa con el siguiente detalle:? origen\b/i.test(
         body,
       ) ||
@@ -84,7 +97,7 @@ export function parseNotice(raw: string, subject: string) {
   }
   if (/\bavance por\b/i.test(body)) {
     if (
-      !/^Avance con Tarjeta de Cr[eé]dito$/i.test(subject.trim()) ||
+      kind !== 'Avance' ||
       body.match(/\b(?:compra|avance) por\b/gi)?.length !== 1
     )
       return null
@@ -108,12 +121,13 @@ export function parseNotice(raw: string, subject: string) {
     }
   }
   const purchase = parsePurchase(body)
-  return purchase && { ...purchase, reviewOnly: false }
+  return purchase?.method === kind ? { ...purchase, reviewOnly: false } : null
 }
 
 export interface Connection {
   receiving: boolean
   reading: boolean
+  transferSender: boolean
   automatic: boolean
   lastReceived: number | null
 }
