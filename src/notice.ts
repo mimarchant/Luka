@@ -56,7 +56,7 @@ export function noticeKind(subject: string) {
   if (/^Compra con Tarjeta de Cr[eé]dito$/i.test(title)) return 'Crédito'
   if (/^Compra con Tarjeta de D[eé]bito$/i.test(title)) return 'Débito'
   if (/^Avance con Tarjeta de Cr[eé]dito$/i.test(title)) return 'Avance'
-  if (/^Comprobante de Transferencia a terceros$/i.test(title)) return 'Transferencia'
+  if (/^(?:Comprobante de )?Transferencia a terceros$/i.test(title)) return 'Transferencia'
   return null
 }
 
@@ -155,7 +155,7 @@ export const samples = [
   },
   {
     label: 'Transferencia a terceros',
-    subject: 'Comprobante de Transferencia a terceros',
-    text: 'Has realizado una transferencia a terceros en forma exitosa con el siguiente detalle: Origen Cuenta de prueba Destino Persona de prueba Monto $2.500 Mensaje Ejemplo.',
+    subject: 'Transferencia a Terceros',
+    text: 'Comprobante de Transferencia a terceros. Has realizado una transferencia a terceros en forma exitosa con el siguiente detalle: Origen Cuenta de prueba Destino Persona de prueba Monto $2.500 Mensaje Ejemplo.',
   },
 ] as const

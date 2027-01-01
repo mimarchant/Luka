@@ -59,7 +59,9 @@ Ejemplo sintético para el asunto «Cargo en Cuenta» en el formato admitido.
 | --- | --- |
 | `BANK_SENDER` | Cargo en Cuenta |
 | `BANK_SENDER` | Compra con Tarjeta de Crédito |
-| `BANK_TRANSFER_SENDER` | Comprobante de Transferencia a terceros |
+| `BANK_TRANSFER_SENDER` | Transferencia a Terceros |
+
+Para transferencias, limita el filtro al remitente de comprobantes, al asunto `"Transferencia a Terceros"` y a la frase `"Comprobante de Transferencia a terceros"` en «Contiene las palabras». En algunos formatos esta última frase es el asunto completo y el lector también lo admite. Evita incluir avisos de otras operaciones del mismo remitente.
 
 El lector también admite compras de débito y avances con el remitente de compras. Verifica su origen antes de añadir filtros para esos asuntos. Cada filtro debe conservar la copia en Gmail. El estado de configuración en Luka indica qué remitentes se cargaron en el Worker. Para comprobar el reenvío se necesita una entrega real.
 

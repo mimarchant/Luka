@@ -86,3 +86,18 @@ test('subjects must agree with the kind of notice in the body', async () => {
     assert.ok(parseNotice(item.text, '  ' + item.subject.toUpperCase().normalize('NFD') + '  '))
   }
 })
+
+test('outgoing transfer subject is distinct from the receipt heading and other notifications', async () => {
+  const { samples, parseNotice } = await import('../src/notice.ts')
+  const { text } = samples[3]
+  for (const subject of ['Transferencia a Terceros', 'Comprobante de Transferencia a terceros']) {
+    const item = parseNotice(text, subject)
+    assert.equal(item.method, 'Transferencia')
+    assert.equal(item.amount, -2500)
+    assert.equal(item.reviewOnly, true)
+    assert.equal(item.date, null)
+  }
+  for (const subject of ['Aviso de transferencia de fondos', 'Re: Transferencia a Terceros', 'Transferencia a Terceros rechazada']) {
+    assert.equal(parseNotice(text, subject), null)
+  }
+})
