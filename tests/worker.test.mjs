@@ -565,3 +565,70 @@ test('only the owner sees delivery state, without mail credentials or addresses'
   assert.equal((await get({ RESEND_WEBHOOK_SECRET: undefined })).receiving, false)
   assert.equal((await get({ BANK_IMPORT_MODE: 'auto' })).automatic, true)
 })
+
+test('Resend HTTP failures expose only status and the same email can be retried in review', async (t) => {
+  const id = 'reader-test'
+  const config = {
+    ...env,
+    RESEND_API_KEY: ' test-key ',
+    RESEND_INBOX: 'reader@example.org',
+    BANK_SENDER: 'alerts@example.org',
+    BANK_IMPORT_MODE: 'auto',
+  }
+  const message = {
+    id,
+    from: config.BANK_SENDER,
+    subject: 'Cargo en Cuenta',
+    received_for: [config.RESEND_INBOX],
+    to: [config.OWNER_EMAIL],
+    text: 'Te informamos que se ha realizado una compra por $6.250 con cargo a Cuenta ****0000 en JUMBO el 02/01/2025 10:15.',
+  }
+  const logs = t.mock.method(console, 'error', () => {})
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response('private failure text', { status: 403 }),
+  )
+  await env.DB.prepare('INSERT INTO inbox(email_id) VALUES (?)').bind(id).run()
+  const retry = () =>
+    app.request(
+      origin + '/api/imports/' + id,
+      {
+        method: 'POST',
+        headers: { origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'retry' }),
+      },
+      config,
+    )
+  const row = () => env.DB.prepare('SELECT * FROM inbox WHERE email_id=?').bind(id).first()
+  const failed = await retry()
+  assert.equal(failed.status, 503)
+  assert.deepEqual(await failed.json(), { error: 'unavailable' })
+  const [url, init] = request.mock.calls[0].arguments
+  assert.equal(url, 'https://api.resend.com/emails/receiving/reader-test?html_format=cid')
+  const headers = new Headers(init.headers)
+  assert.match(headers.get('User-Agent'), /^Luka\/[\d.]+$/)
+  assert.equal(headers.get('Authorization'), 'Bearer test-key')
+  assert.equal(init.redirect, 'manual')
+  assert.equal((await row()).status, 'received')
+  assert.equal((await row()).reason, 'read_http_403')
+  assert.equal(logs.mock.calls[0].arguments[0].reason, 'read_http_403')
+  assert.doesNotMatch(
+    JSON.stringify([await row(), logs.mock.calls[0].arguments]),
+    /private failure text|test-key/,
+  )
+  request.mock.mockImplementation(async () => Response.json(message))
+  assert.equal((await retry()).status, 200)
+  const recovered = await row()
+  assert.equal(recovered.status, 'review')
+  assert.equal(recovered.amount, -6250)
+  assert.equal(recovered.reason, 'confirm')
+  assert.equal((await retry()).status, 409)
+  assert.equal(request.mock.callCount(), 2)
+  assert.equal(
+    await env.DB.prepare('SELECT id FROM movements WHERE id=?')
+      .bind('resend-' + id)
+      .first(),
+    null,
+  )
+})

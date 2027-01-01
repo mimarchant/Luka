@@ -55,6 +55,12 @@ Ejemplo sintético para el asunto «Cargo en Cuenta» en el formato admitido.
 
 > Te informamos que se ha realizado una compra por $6.250 con cargo a Cuenta ****0000 en TIENDA EJEMPLO el 18/11/2025 09:05.
 
+### Diagnosticar una lectura pendiente
+
+La consulta usa `redirect: 'manual'` y rechaza las redirecciones sin seguirlas. El Worker identifica a Luka en cada consulta con el [encabezado User-Agent que exige Resend](https://resend.com/docs/api-reference/introduction#user-agent). Si el webhook responde 503, abre **Avisos** y actualiza la lista. Un código HTTP junto al aviso corresponde a la consulta de lectura, que es independiente de la entrega del webhook. Con 401 o 403 revisa la clave, sus permisos y el encabezado. Con 429 o 5xx espera antes de reintentar. Si la consulta falla antes de obtener un estado HTTP o el JSON es inválido, se conserva el aviso con `read_failed`.
+
+Tras corregir el problema utiliza **Reintentar lectura** en el mismo aviso. No hace falta enviar otro correo. El reintento manual mantiene la revisión y reemplaza el motivo del fallo cuando recupera el mensaje.
+
 ### Revisión y automatización
 
 - Por defecto, cada compra reconocida espera confirmación. Un formato desconocido solo permite descartar el aviso y registrar la compra aparte. Un reintento del mismo ID se procesa una vez. Una coincidencia en fecha, comercio y monto con un movimiento existente pide revisión incluso si cambia el identificador.

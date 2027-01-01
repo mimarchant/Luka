@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
+import { fetchMessage, ReadFailure, type Received } from './resend.ts'
 import { inbox } from './schema.ts'
 import { parseNotice, plainText } from './purchase.ts'
 
@@ -10,16 +11,6 @@ export interface ImportConfig {
   BANK_SENDER?: string
   BANK_IMPORT_MODE?: string
   OWNER_EMAIL: string
-}
-
-interface Received {
-  id: string
-  from: string
-  subject: string
-  received_for?: string[]
-  to?: string[]
-  text?: string | null
-  html?: string | null
 }
 
 export function deliveredTo(mail: Pick<Received, 'received_for' | 'to'>, address: string) {
@@ -36,16 +27,6 @@ function senderMatches(from: string, expected: string) {
   if (typeof from !== 'string') return false
   const address = /^[^<>@,]*<([^<>]+)>$/.exec(from.trim())?.[1] ?? from.trim()
   return address.toLowerCase() === expected.toLowerCase()
-}
-
-export async function fetchMessage(id: string, apiKey: string) {
-  const response = await fetch('https://api.resend.com/emails/receiving/' + id + '?html_format=cid', {
-    headers: { Authorization: 'Bearer ' + apiKey },
-    redirect: 'error',
-    signal: AbortSignal.timeout(5000),
-  })
-  if (!response.ok) throw new Error('Resend unavailable')
-  return (await response.json()) as Received
 }
 
 // Both actions are conditional on the same pending state in a D1 transaction.
@@ -107,8 +88,6 @@ export async function receive(env: ImportConfig, id: string, read = fetchMessage
   return processPending(env, id, read)
 }
 
-export class ReadFailure extends Error {}
-
 export async function processPending(env: ImportConfig, id: string, read = fetchMessage) {
   const db = drizzle(env.DB)
   const pending = and(eq(inbox.emailId, id), eq(inbox.status, 'received'))
@@ -123,9 +102,11 @@ export async function processPending(env: ImportConfig, id: string, read = fetch
   let mail: Received
   try {
     mail = await read(id, env.RESEND_API_KEY)
-  } catch {
-    await flag('read_failed')
-    throw new ReadFailure()
+  } catch (error) {
+    // Keep only the HTTP status. Response bodies and exception messages may contain private data.
+    const failure = error instanceof ReadFailure ? error : new ReadFailure()
+    await flag(failure.reason)
+    throw failure
   }
   if (mail?.id !== id || !deliveredTo(mail, env.RESEND_INBOX)) return flag('mismatch')
   if (!senderMatches(mail.from, env.BANK_SENDER)) return flag('sender_changed')

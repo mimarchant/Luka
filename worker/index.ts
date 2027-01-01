@@ -10,15 +10,8 @@ import { authorized, type AccessConfig } from './auth.ts'
 import { inbox, movements } from './schema.ts'
 
 import { importLines, present, category, entry } from './entries.ts'
-import {
-  ReadFailure,
-  processPending,
-  receive,
-  resolveImport,
-  deliveredTo,
-  fetchMessage,
-  type ImportConfig,
-} from './imports.ts'
+import { fetchMessage, ReadFailure } from './resend.ts'
+import { processPending, receive, resolveImport, deliveredTo, type ImportConfig } from './imports.ts'
 
 export interface Bindings extends AccessConfig, ImportConfig {
   GOOGLE_CLIENT_ID?: string
@@ -49,6 +42,7 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
             : 'unexpected'
     console.error({
       event: 'luka_unavailable',
+      ...(error instanceof ReadFailure ? { reason: error.reason } : {}),
       route:
         ['movements', 'statement', 'imports', 'resend', 'auth'].find((name) =>
           c.req.path.includes('/' + name),
