@@ -30,6 +30,9 @@ const localTime = new Intl.DateTimeFormat('es-CL', {
     <p v-if="connection.lastReceived">
       Última entrega el {{ localTime.format(connection.lastReceived * 1000) }} (Santiago).
     </p>
+    <p v-if="connection.reading">
+      {{ connection.transferSender ? 'Remitentes configurados para compras y transferencias.' : 'Remitente de transferencias sin configurar.' }}
+    </p>
     <p v-if="connection.automatic">Registro automático habilitado para compras compatibles.</p>
     <p v-else>Revisión manual activa.</p>
   </section>

@@ -47,13 +47,21 @@ npx wrangler secret put RESEND_API_KEY --config wrangler.private.jsonc
 npx wrangler secret put BANK_SENDER --config wrangler.private.jsonc
 ```
 
-3. Usa en `BANK_SENDER` la dirección completa del remitente, sin el nombre visible. Para probar, configura primero un remitente de prueba controlado por ti. El Worker solo lee el mensaje si tiene las dos variables y el destinatario coincide. Si faltan, queda el ID recibido y no se reprocesa automáticamente. Una vez configurado, usa **Avisos → Reintentar lectura**. Si un filtro de Gmail deja de coincidir con el remitente, el mensaje nunca llega a Luka. Verifica periódicamente el filtro contra la cartola.
-4. En [Gmail](https://support.google.com/mail/answer/10957?hl=es), añade la dirección de reenvío y completa la verificación desde la bandeja de Resend. Deja desactivado el reenvío general. Filtra solo el remitente esperado y el asunto «Cargo en Cuenta». Nunca reenvíes todo el buzón, códigos de acceso ni mensajes de recuperación. Gmail enviará una copia del correo completo al proveedor. Según la [retención de Resend](https://resend.com/docs/knowledge-base/account-quotas-and-limits), el plazo general es de 30 días. En el producto Inboxes los hilos, mensajes y adjuntos se conservan hasta eliminarlos. Los comprobantes de transferencias pueden incluir datos de terceros. Evalúa usar la cartola para estas operaciones antes de ampliar un filtro.
+3. Usa en `BANK_SENDER` la dirección completa del remitente de compras, sin el nombre visible. Para leer comprobantes a terceros configura también `BANK_TRANSFER_SENDER` como secreto independiente. Si ya procesabas transferencias con el mismo remitente, configura esa dirección también en el nuevo secreto. Si falta, el aviso queda pendiente y admite reintento. Para probar, configura primero un remitente de prueba controlado por ti. El Worker solo lee el mensaje si tiene las dos variables y el destinatario coincide. Si faltan, queda el ID recibido y no se reprocesa automáticamente. Una vez configurado, usa **Avisos → Reintentar lectura**. Si un filtro de Gmail deja de coincidir con el remitente, el mensaje nunca llega a Luka. Verifica periódicamente el filtro contra la cartola.
+4. En [Gmail](https://support.google.com/mail/answer/10957?hl=es), añade la dirección de reenvío y completa la verificación desde la bandeja de Resend. Deja desactivado el reenvío general. Crea filtros separados para cada par de remitente y asunto que quieras recibir. Usa la frase entre comillas en Gmail. El filtro puede coincidir con asuntos más largos. Luka exige que el asunto completo y el tipo de operación del cuerpo concuerden. Nunca reenvíes todo el buzón, códigos de acceso ni mensajes de recuperación. Gmail enviará una copia del correo completo al proveedor. Según la [retención de Resend](https://resend.com/docs/knowledge-base/account-quotas-and-limits), el plazo general es de 30 días. En el producto Inboxes los hilos, mensajes y adjuntos se conservan hasta eliminarlos. Los comprobantes de transferencias pueden incluir datos de terceros. Evalúa usar la cartola para estas operaciones antes de ampliar un filtro.
 5. Comprueba la entrega con un ejemplo inventado. Abre **Avisos**, verifica los datos y elige una categoría. **Recordar para este comercio** guarda una regla para futuros avisos. Cambia el remitente de prueba y el filtro por el remitente bancario verificado antes de usarlo.
 
 Ejemplo sintético para el asunto «Cargo en Cuenta» en el formato admitido.
 
 > Te informamos que se ha realizado una compra por $6.250 con cargo a Cuenta ****0000 en TIENDA EJEMPLO el 18/11/2025 09:05.
+
+| Remitente configurado | Asunto del aviso |
+| --- | --- |
+| `BANK_SENDER` | Cargo en Cuenta |
+| `BANK_SENDER` | Compra con Tarjeta de Crédito |
+| `BANK_TRANSFER_SENDER` | Comprobante de Transferencia a terceros |
+
+El lector también admite compras de débito y avances con el remitente de compras. Verifica su origen antes de añadir filtros para esos asuntos. Cada filtro debe conservar la copia en Gmail. El estado de configuración en Luka indica qué remitentes se cargaron en el Worker. Para comprobar el reenvío se necesita una entrega real.
 
 ### Diagnosticar una lectura pendiente
 

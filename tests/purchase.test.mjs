@@ -74,3 +74,15 @@ test('missing configuration takes precedence over historical deliveries', async 
   assert.equal(connectionLabel({ ...config, lastReceived: null }), 'Esperando el primer aviso')
   assert.equal(connectionLabel(config), 'Avisos recibidos')
 })
+
+test('subjects must agree with the kind of notice in the body', async () => {
+  const { parseNotice, samples } = await import('../src/notice.ts')
+  for (const item of samples) {
+    for (const other of samples) {
+      if (item !== other) assert.equal(parseNotice(item.text, other.subject), null)
+    }
+    assert.equal(parseNotice(item.text, 'Re: ' + item.subject), null)
+    assert.equal(parseNotice(item.text, item.subject + ' pendiente'), null)
+    assert.ok(parseNotice(item.text, '  ' + item.subject.toUpperCase().normalize('NFD') + '  '))
+  }
+})

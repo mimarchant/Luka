@@ -151,6 +151,7 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
       connection: {
         receiving: !!(RESEND_WEBHOOK_SECRET?.trim() && RESEND_INBOX?.trim()),
         reading: !!(RESEND_API_KEY?.trim() && BANK_SENDER?.trim()),
+        transferSender: !!c.env.BANK_TRANSFER_SENDER?.trim(),
         automatic: BANK_IMPORT_MODE === 'auto',
         lastReceived,
       },

@@ -17,6 +17,7 @@ type Notice = {
       status: 'received'
       reason:
         | 'sender_changed'
+        | 'transfer_unconfigured'
         | 'unconfigured'
         | 'read_failed'
         | 'mismatch'
@@ -166,7 +167,10 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
       </template>
       <template v-else>
         <b v-if="item.status === 'unsupported'">Formato sin reconocer</b>
-        <b v-else-if="item.reason === 'sender_changed'">Remitente distinto al configurado</b>
+        <b v-else-if="item.reason === 'sender_changed'">Remitente inesperado para este asunto</b>
+        <b v-else-if="item.reason === 'transfer_unconfigured'">
+          Falta configurar el remitente de transferencias
+        </b>
         <b v-else-if="item.reason === 'unconfigured'">Lectura sin configurar</b>
         <b v-else-if="item.reason === 'mismatch'"
           >No pudimos validar el destinatario o el identificador</b
