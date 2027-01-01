@@ -13,7 +13,16 @@ type Notice = {
   receivedAt: number
   remember?: boolean
 } & (
-  | { status: 'received'; reason: 'sender_changed' | 'unconfigured' | 'read_failed' | 'mismatch' | null }
+  | {
+      status: 'received'
+      reason:
+        | 'sender_changed'
+        | 'unconfigured'
+        | 'read_failed'
+        | 'mismatch'
+        | `read_http_${number}`
+        | null
+    }
   | { status: 'unsupported' }
   | {
       status: 'review'
@@ -162,6 +171,9 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
         <b v-else-if="item.reason === 'mismatch'"
           >No pudimos validar el destinatario o el identificador</b
         >
+        <b v-else-if="item.reason?.startsWith('read_http_')">
+          Lectura pendiente · Resend HTTP {{ item.reason.slice('read_http_'.length) }}
+        </b>
         <b v-else>Lectura pendiente</b>
         <small
           >Recibido el
@@ -171,7 +183,20 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
             })
           }}</small
         >
-        <p v-if="item.status === 'received'" class="my-2">
+        <p
+          v-if="
+            item.status === 'received' &&
+            (item.reason === 'read_http_401' || item.reason === 'read_http_403')
+          "
+          class="my-2"
+        >
+          Resend rechazó el acceso. Revisa la clave y los permisos de lectura del Worker antes de
+          reintentar. El aviso sigue pendiente.
+        </p>
+        <p v-else-if="item.status === 'received' && item.reason === 'read_http_429'" class="my-2">
+          Se alcanzó el límite de solicitudes. Espera unos minutos antes de reintentar.
+        </p>
+        <p v-else-if="item.status === 'received'" class="my-2">
           Verifica el correo en Gmail y la configuración antes de reintentar. No se registró ningún
           gasto.
         </p>
