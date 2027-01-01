@@ -2,14 +2,23 @@ import { configured, login, signIn, signedIn, signOut } from './google.ts'
 import type { JWTVerifyGetKey } from 'jose'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { and, desc, eq, lt, gte, inArray } from 'drizzle-orm'
+import { and, desc, eq, lt, gte, inArray, sql, getTableColumns } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { Webhook } from 'standardwebhooks'
-import { categories, type Category } from '../src/ledger.ts'
+import { validDate, today } from '../src/dates.ts'
 import { authorized, type AccessConfig } from './auth.ts'
 import { inbox, movements } from './schema.ts'
 
-import { receive, resolveImport, deliveredTo, fetchMessage, type ImportConfig } from './imports.ts'
+import { importLines, present, category, entry } from './entries.ts'
+import {
+  ReadFailure,
+  processPending,
+  receive,
+  resolveImport,
+  deliveredTo,
+  fetchMessage,
+  type ImportConfig,
+} from './imports.ts'
 
 export interface Bindings extends AccessConfig, ImportConfig {
   GOOGLE_CLIENT_ID?: string
@@ -19,27 +28,36 @@ export interface Bindings extends AccessConfig, ImportConfig {
   RESEND_INBOX?: string
 }
 
+function manualMethod(body: unknown) {
+  const account = (body as { account?: unknown })?.account
+  return account === 'Crédito' || account === 'Efectivo' || account === 'Manual' ? account : undefined
+}
 function validMonth(value: string) {
   return /^20\d\d-(0[1-9]|1[012])$/.test(value)
 }
-function category(value: unknown): value is Category {
-  return typeof value === 'string' && Object.hasOwn(categories, value)
-}
-function validDate(date: unknown): date is string {
-  if (
-    typeof date !== 'string' ||
-    date.length !== 10 ||
-    !validMonth(date.slice(0, 7)) ||
-    !/-\d\d$/.test(date)
-  )
-    return false
-  const instant = new Date(date)
-  return Number.isFinite(instant.valueOf()) && instant.toISOString().slice(0, 10) === date
-}
-
 export function createApp(check = authorized, read = fetchMessage, googleKeys?: JWTVerifyGetKey) {
   const app = new Hono<{ Bindings: Bindings }>()
-  app.onError((_, c) => c.json({ error: 'unavailable' }, 503, { 'Cache-Control': 'no-store' }))
+  app.onError((error, c) => {
+    // Only fixed codes and route templates. Driver errors may include bound data.
+    const cause =
+      error instanceof ReadFailure
+        ? 'resend_read'
+        : error.message.startsWith('D1_')
+          ? 'database'
+          : error instanceof TypeError
+            ? 'type_error'
+            : 'unexpected'
+    console.error({
+      event: 'luka_unavailable',
+      route:
+        ['movements', 'statement', 'imports', 'resend', 'auth'].find((name) =>
+          c.req.path.includes('/' + name),
+        ) ?? 'other',
+      method: c.req.method,
+      cause,
+    })
+    return c.json({ error: 'unavailable' }, 503, { 'Cache-Control': 'no-store' })
+  })
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     c.header('X-Content-Type-Options', 'nosniff')
@@ -49,7 +67,10 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
 
   app.post('/hooks/resend', bodyLimit({ maxSize: 65536 }), async (c) => {
     const { RESEND_WEBHOOK_SECRET: secret, RESEND_INBOX: address } = c.env
-    if (!secret || !address) return c.body(null, 503)
+    if (!secret || !address) {
+      console.error({ event: 'luka_unavailable', cause: 'webhook_config' })
+      return c.body(null, 503)
+    }
     let event
     try {
       event = new Webhook(secret).verify(await c.req.text(), {
@@ -108,25 +129,48 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
     }
     await next()
   })
+  app.post('/api/statement', bodyLimit({ maxSize: 32768 }), async (c) => {
+    const inserted = await importLines(c.env.DB, await c.req.json().catch(() => null))
+    return inserted === null ? c.body(null, 400) : c.json({ inserted })
+  })
   app.use('/api/*', bodyLimit({ maxSize: 4096 }))
   app.get('/api/imports', async (c) => {
     const items = await drizzle(c.env.DB)
-      .select()
+      .select({
+        ...getTableColumns(inbox),
+        reason: sql<string | null>`CASE WHEN ${inbox.status}='review' AND EXISTS(
+          SELECT 1 FROM movements m WHERE m.date=inbox.date AND m.amount=inbox.amount
+        ) THEN 'duplicate' ELSE ${inbox.reason} END`,
+      })
       .from(inbox)
-      .where(inArray(inbox.status, ['review', 'unsupported']))
+      .where(inArray(inbox.status, ['received', 'review', 'unsupported']))
       .orderBy(desc(inbox.receivedAt))
       .limit(50)
     return c.json(items)
   })
   app.post('/api/imports/:id', async (c) => {
     const body = await c.req.json<Record<string, unknown>>().catch(() => null)
-    if (!body || !(body.action === 'dismiss' || (body.action === 'confirm' && category(body.category))))
+    if (body?.action === 'retry') {
+      const id = c.req.param('id')
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return c.body(null, 400)
+      const changed = await processPending({ ...c.env, BANK_IMPORT_MODE: 'review' }, id, read)
+      return changed ? c.json({ ok: true }) : c.body(null, 409)
+    }
+    if (
+      !body ||
+      !(
+        body.action === 'dismiss' ||
+        (body.action === 'confirm' && (body.category === 'Traspaso' || category(body.category)))
+      )
+    )
       return c.body(null, 400)
+    if (body.date != null && (!validDate(body.date) || body.date > today())) return c.body(null, 400)
     const changed = await resolveImport(
       c.env.DB,
       c.req.param('id'),
-      body.action === 'dismiss' ? null : (body.category as Category),
+      body.action === 'dismiss' ? null : (body.category as string),
       body.remember === true,
+      body.date as string | undefined,
     )
     if (!changed) return c.body(null, 409)
     return c.json({ ok: true })
@@ -139,33 +183,37 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
       .from(movements)
       .where(and(gte(movements.date, month + '-01'), lt(movements.date, month + '-32')))
       .orderBy(desc(movements.date), desc(movements.purchaseTime), desc(movements.id))
-    return c.json(rows)
+    return c.json(rows.map(present))
   })
   app.post('/api/movements', async (c) => {
-    const body = await c.req.json<Record<string, unknown>>().catch(() => null)
-    if (
-      !body ||
-      !validDate(body.date) ||
-      typeof body.merchant !== 'string' ||
-      !body.merchant.trim() ||
-      body.merchant.length > 80 ||
-      typeof body.amount !== 'number' ||
-      !Number.isSafeInteger(body.amount) ||
-      body.amount === 0 ||
-      Math.abs(body.amount) > 999999999 ||
-      (body.amount > 0 ? body.category !== 'Ingreso' : !category(body.category))
-    )
-      return c.body(null, 400)
-    const row = {
-      id: crypto.randomUUID(),
-      date: body.date,
-      merchant: body.merchant.trim(),
-      method: 'Manual',
-      amount: body.amount,
-      category: body.category as Category | 'Ingreso',
-    }
-    await drizzle(c.env.DB).insert(movements).values(row)
-    return c.json(row, 201)
+    const body: unknown = await c.req.json().catch(() => null)
+    const data = entry(body)
+    if (!data) return c.body(null, 400)
+    const [row] = await drizzle(c.env.DB)
+      .insert(movements)
+      .values({ ...data, id: crypto.randomUUID(), method: manualMethod(body) ?? 'Manual' })
+      .returning()
+    return c.json(present(row), 201)
+  })
+  app.put('/api/movements/:id', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null)
+    const data = entry(body)
+    if (!data) return c.body(null, 400)
+    const id = c.req.param('id')
+    const method = id.startsWith('resend-') || id.startsWith('csv-') ? undefined : manualMethod(body)
+    const [row] = await drizzle(c.env.DB)
+      .update(movements)
+      .set({ ...data, method })
+      .where(eq(movements.id, c.req.param('id')))
+      .returning()
+    return row ? c.json(present(row)) : c.body(null, 404)
+  })
+  app.delete('/api/movements/:id', async (c) => {
+    const [row] = await drizzle(c.env.DB)
+      .delete(movements)
+      .where(eq(movements.id, c.req.param('id')))
+      .returning({ id: movements.id })
+    return row ? c.json({ ok: true }) : c.body(null, 404)
   })
   app.patch('/api/movements/:id', async (c) => {
     const change = await c.req.json<Record<string, unknown>>().catch(() => null)
@@ -176,7 +224,7 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
       .where(and(eq(movements.id, c.req.param('id')), lt(movements.amount, 0)))
       .returning()
     if (!row) return c.body(null, 404)
-    return c.json(row)
+    return c.json(present(row))
   })
   app.all('/api/*', (c) => c.notFound())
   app.get('*', (c) => c.env.ASSETS.fetch(c.req.raw))

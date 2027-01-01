@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { isPrivate, monthList, request, type Entry } from './private'
+import { monthList, today } from './dates'
+import { isPrivate, request, type Entry } from './private'
 import { demoMonth, months as demoLabels } from './demo'
 import { categoryNames, clp, matches, summarize, type Category, type Movement } from './ledger'
 
@@ -24,9 +25,16 @@ function overrides(): Record<string, Category> {
 }
 
 export const useLedger = defineStore('ledger', () => {
-  const periods = isPrivate ? monthList() : []
-  const months = isPrivate ? periods.map((item) => item.label) : demoLabels
-  const month = ref(months.length - 1)
+  const day = ref(today())
+  const periods = computed(() => (isPrivate ? monthList(day.value) : []))
+  const months = computed(() => (isPrivate ? periods.value.map((item) => item.label) : demoLabels))
+  const month = ref(months.value.length - 1)
+  const monthKey = computed(() => periods.value[month.value]?.key)
+  function syncDay() {
+    const follow = month.value === months.value.length - 1
+    day.value = today()
+    if (follow || month.value >= months.value.length) month.value = months.value.length - 1
+  }
   const page = ref<'Resumen' | 'Movimientos' | 'Categorías'>('Resumen')
   const query = ref('')
   const filter = ref<Movement['category'] | ''>('')
@@ -64,7 +72,7 @@ export const useLedger = defineStore('ledger', () => {
     loadError.value = false
     saved.value = []
     try {
-      const data = await request<Movement[]>('?month=' + periods[month.value].key)
+      const data = await request<Movement[]>('?month=' + monthKey.value)
       if (current === sequence) saved.value = data
     } catch {
       if (current === sequence) loadError.value = true
@@ -86,15 +94,25 @@ export const useLedger = defineStore('ledger', () => {
       saving.value = false
     }
   }
-  async function add(entry: Entry) {
-    const index = periods.findIndex((period) => period.key === entry.date.slice(0, 7))
+  async function add(entry: Entry, id?: string) {
+    day.value = today()
+    const index = periods.value.findIndex((period) => period.key === entry.date.slice(0, 7))
     if (index < 0) throw new Error('invalid period')
     saving.value = true
     try {
-      await request<Movement>('', 'POST', entry)
-      navigate('Resumen')
+      await request<Movement>(id ? '/' + encodeURIComponent(id) : '', id ? 'PUT' : 'POST', entry)
+      if (!id) navigate('Resumen')
       if (month.value === index) await refresh()
       else month.value = index
+    } finally {
+      saving.value = false
+    }
+  }
+  async function remove(id: string) {
+    saving.value = true
+    try {
+      await request('/' + encodeURIComponent(id), 'DELETE', {})
+      saved.value = saved.value.filter((row) => row.id !== id)
     } finally {
       saving.value = false
     }
@@ -112,6 +130,10 @@ export const useLedger = defineStore('ledger', () => {
   }
   return {
     month,
+    day,
+    syncDay,
+    monthKey,
+    remove,
     page,
     query,
     filter,

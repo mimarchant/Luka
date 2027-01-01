@@ -1,35 +1,63 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import { Plus, X } from '@lucide/vue'
 import { useLedger } from '../store'
-import { categoryNames, type Category } from '../ledger'
-import { today } from '../private'
+import { kind, categoryNames, type Category, type Movement } from '../ledger'
+import { today } from '../dates'
+defineProps<{ editor?: boolean }>()
+const title = useId()
+const editing = ref<Movement>()
+const deleting = ref(false)
 const store = useLedger()
 const modal = ref<HTMLDialogElement>()
-const income = ref(false)
+const type = ref<ReturnType<typeof kind>>('Gasto')
+const account = ref('Manual')
+const reveal = ref(false)
 const merchant = ref('')
 const amount = ref<number>()
 const date = ref(today())
 const category = ref<Category>('Alimentación')
 const error = ref(false)
-function open() {
-  error.value = false
-  income.value = false
-  merchant.value = ''
-  amount.value = undefined
-  date.value = today()
+const maxDate = ref(today())
+function open(row?: Movement) {
+  error.value = deleting.value = false
+  editing.value = row
+  reveal.value = !row || !store.hidden
+  account.value = row?.method ?? 'Manual'
+  type.value = row ? kind(row) : 'Gasto'
+  merchant.value = row?.merchant ?? ''
+  amount.value = row ? Math.abs(row.amount) : undefined
+  maxDate.value = today()
+  date.value = row?.date ?? maxDate.value
+  category.value =
+    row && row.category !== 'Ingreso' && row.category !== 'Traspaso' ? row.category : 'Alimentación'
   modal.value?.showModal()
 }
+defineExpose({ open })
 async function submit() {
-  if (store.saving || !amount.value || !merchant.value.trim()) return
+  if (store.saving) return
   error.value = false
   try {
-    await store.add({
-      date: date.value,
-      merchant: merchant.value.trim(),
-      amount: income.value ? amount.value : -amount.value,
-      category: income.value ? 'Ingreso' : category.value,
-    })
+    if (deleting.value && editing.value) {
+      await store.remove(editing.value.id)
+    } else {
+      if (!amount.value || !merchant.value.trim()) return
+      await store.add(
+        {
+          date: date.value,
+          account: account.value,
+          merchant: merchant.value.trim(),
+          amount: ['Gasto', 'Traspaso saliente'].includes(type.value) ? -amount.value : amount.value,
+          category:
+            type.value === 'Ingreso'
+              ? 'Ingreso'
+              : type.value.startsWith('Traspaso')
+                ? 'Traspaso'
+                : category.value,
+        },
+        editing.value?.id,
+      )
+    }
     modal.value?.close()
   } catch {
     error.value = true
@@ -37,11 +65,13 @@ async function submit() {
 }
 </script>
 <template>
-  <button class="add" @click="open"><Plus :size="17" /> Registrar</button>
-  <dialog ref="modal" aria-labelledby="entry-title" @cancel="store.saving && $event.preventDefault()">
+  <button v-if="!editor" class="add" @click="open()"><Plus :size="17" /> Registrar</button>
+  <dialog ref="modal" :aria-labelledby="title" @cancel="store.saving && $event.preventDefault()">
     <form class="grid gap-4" @submit.prevent="submit">
       <div class="flex justify-between items-center">
-        <h2 id="entry-title">Nuevo movimiento</h2>
+        <h2 :id="title">
+          {{ deleting ? '¿Eliminar movimiento?' : editing ? 'Editar movimiento' : 'Nuevo movimiento' }}
+        </h2>
         <button
           type="button"
           class="icon"
@@ -52,34 +82,95 @@ async function submit() {
           <X :size="18" />
         </button>
       </div>
-      <fieldset class="grid grid-cols-2 gap-2" :disabled="store.saving">
-        <button type="button" :aria-pressed="!income" @click="income = false">Gasto</button>
-        <button type="button" :aria-pressed="income" @click="income = true">Ingreso</button>
-      </fieldset>
-      <label
-        >{{ income ? 'Descripción' : 'Comercio' }}<input required maxlength="80" v-model="merchant"
-      /></label>
-      <label
-        >Monto en CLP<input
-          required
-          v-model.number="amount"
-          type="number"
-          inputmode="numeric"
-          min="1"
-          max="999999999"
-          step="1"
-      /></label>
-      <label>Fecha<input required type="date" v-model="date" min="2000-01-01" :max="today()" /></label>
-      <label v-if="!income"
-        >Categoría<select v-model="category">
-          <option v-for="name in categoryNames" :key="name">{{ name }}</option>
-        </select></label
-      >
+      <template v-if="deleting">
+        <p class="wrap-anywhere">
+          Se eliminará {{ editing?.merchant }} del historial de Luka. Esta acción es permanente.
+        </p>
+        <button type="button" class="link" :disabled="store.saving" @click="deleting = false">
+          Cancelar
+        </button>
+      </template>
+      <template v-else>
+        <label v-if="!editing || (!editing.id.startsWith('resend-') && !editing.id.startsWith('csv-'))">
+          Medio de pago<select v-model="account">
+            <option value="Manual">Cuenta bancaria</option>
+            <option>Crédito</option>
+            <option>Efectivo</option>
+          </select> </label
+        ><small v-else-if="editing">{{ editing.method }} {{ editing.purchaseTime }}</small>
+        <label
+          >Tipo<select v-model="type">
+            <option
+              v-for="option in [
+                'Gasto',
+                'Ingreso',
+                'Devolución',
+                'Traspaso saliente',
+                'Traspaso entrante',
+              ]"
+              :key="option"
+            >
+              {{ option }}
+            </option>
+          </select></label
+        >
+        <small v-if="type.startsWith('Traspaso')"
+          >Úsalo para mover dinero entre tus cuentas o pagar compras de tarjeta que ya
+          registraste.</small
+        >
+        <small v-if="type === 'Devolución'"
+          >Descuenta este abono del gasto de la categoría elegida.</small
+        >
+        <label
+          >{{ type === 'Gasto' ? 'Comercio' : 'Descripción'
+          }}<input required maxlength="80" v-model="merchant"
+        /></label>
+        <button type="button" class="link" v-if="!reveal" @click="reveal = true">
+          Mostrar monto para editar
+        </button>
+        <label v-else
+          >Monto en CLP<input
+            required
+            v-model.number="amount"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            max="999999999"
+            step="1"
+        /></label>
+        <label
+          >Fecha<input
+            required
+            type="date"
+            v-model="date"
+            min="2000-01-01"
+            :max="maxDate"
+            @focus="maxDate = today()"
+        /></label>
+        <label v-if="type === 'Gasto' || type === 'Devolución'"
+          >Categoría<select v-model="category">
+            <option v-for="name in categoryNames" :key="name">{{ name }}</option>
+          </select></label
+        >
+      </template>
       <p v-if="error" role="alert">
         No pudimos confirmar el registro. Revisa tus movimientos antes de volver a intentarlo.
       </p>
-      <button class="add" :disabled="store.saving || !merchant.trim()">
-        {{ store.saving ? 'Guardando…' : 'Guardar' }}
+      <button
+        class="add"
+        :class="{ danger: deleting }"
+        :disabled="store.saving || (!deleting && !merchant.trim())"
+      >
+        {{ store.saving ? 'Guardando…' : deleting ? 'Sí, eliminar' : 'Guardar' }}
+      </button>
+      <button
+        v-if="editing && !deleting"
+        type="button"
+        class="delete"
+        :disabled="store.saving"
+        @click="deleting = true"
+      >
+        Eliminar movimiento
       </button>
     </form>
   </dialog>
@@ -95,6 +186,15 @@ async function submit() {
   padding: 12px 16px;
   border-radius: 12px;
   font-weight: 800;
+}
+.delete {
+  color: var(--ink);
+  text-decoration: underline;
+  padding: 6px;
+}
+.add.danger {
+  background: #aa263a;
+  color: white;
 }
 .heading > .add {
   margin-left: auto;

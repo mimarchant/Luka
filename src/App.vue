@@ -18,8 +18,25 @@ import NewEntry from './components/NewEntry.vue'
 import Balance from './components/Balance.vue'
 import Breakdown from './components/Breakdown.vue'
 import Movements from './components/Movements.vue'
+import Statement from './components/Statement.vue'
 
+import { onMounted, onUnmounted } from 'vue'
 const store = useLedger()
+let clock: number
+function rollover() {
+  if (!document.hidden && !store.saving && !document.querySelector('dialog[open]')) store.syncDay()
+}
+onMounted(() => {
+  if (!store.isPrivate) return
+  clock = window.setInterval(rollover, 30000)
+  window.addEventListener('focus', rollover)
+  document.addEventListener('visibilitychange', rollover)
+})
+onUnmounted(() => {
+  window.clearInterval(clock)
+  window.removeEventListener('focus', rollover)
+  document.removeEventListener('visibilitychange', rollover)
+})
 const tabs = [
   ['Resumen', LayoutDashboard],
   ['Movimientos', ArrowRightLeft],
@@ -97,6 +114,7 @@ const tabs = [
       <p v-if="store.storageError" role="alert">
         Los cambios solo se mantendrán hasta que recargues la página.
       </p>
+      <Statement v-if="store.isPrivate && store.page === 'Movimientos'" />
       <p v-if="store.loading" role="status" class="panel">Cargando movimientos…</p>
       <section v-else-if="store.loadError" role="alert" class="panel">
         <h2>No pudimos cargar tus movimientos</h2>

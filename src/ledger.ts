@@ -14,21 +14,29 @@ export interface Movement {
   merchant: string
   date: string
   amount: number
-  category: Category | 'Ingreso'
+  category: Category | 'Ingreso' | 'Traspaso'
   method: string
   purchaseTime?: string | null
 }
 
+export function kind(row: Pick<Movement, 'category' | 'amount'>) {
+  if (row.category === 'Traspaso') return row.amount < 0 ? 'Traspaso saliente' : 'Traspaso entrante'
+  if (row.category === 'Ingreso') return 'Ingreso'
+  return row.amount > 0 ? 'Devolución' : 'Gasto'
+}
+
 export function summarize(rows: Movement[]) {
-  const income = rows.reduce((sum, row) => sum + Math.max(0, row.amount), 0)
-  const expenses = rows.reduce((sum, row) => sum - Math.min(0, row.amount), 0)
+  const income = rows.reduce((sum, row) => sum + (row.category === 'Ingreso' ? row.amount : 0), 0)
   const breakdown = categoryNames
     .map((name) => {
-      const items = rows.filter((row) => row.category === name && row.amount < 0)
+      const items = rows.filter((row) => row.category === name)
       const total = items.reduce((sum, row) => sum - row.amount, 0)
-      return { name, total, count: items.length, share: expenses ? total / expenses : 0 }
+      return { name, total, count: items.length, share: 0 }
     })
     .sort((a, b) => b.total - a.total)
+  const expenses = breakdown.reduce((sum, row) => sum + row.total, 0)
+  const positive = breakdown.reduce((sum, row) => sum + Math.max(0, row.total), 0)
+  for (const item of breakdown) if (item.total > 0) item.share = item.total / positive
   return { income, expenses, balance: income - expenses, breakdown }
 }
 
@@ -44,6 +52,6 @@ function normalize(text: string) {
 export function matches(row: Movement, query: string, filter: string) {
   return (
     (!filter || row.category === filter) &&
-    normalize([row.merchant, row.method, row.category].join(' ')).includes(normalize(query))
+    normalize([row.merchant, row.method, row.category, kind(row)].join(' ')).includes(normalize(query))
   )
 }

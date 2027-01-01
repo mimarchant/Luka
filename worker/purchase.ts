@@ -1,3 +1,4 @@
+import { validDate } from '../src/dates.ts'
 import type { Category } from '../src/ledger.ts'
 
 const rules: [RegExp, Category][] = [
@@ -37,7 +38,7 @@ export function parsePurchase(raw: string) {
     return null
   if (body.match(/\bcompra por\b/gi)?.length !== 1) return null
   const match =
-    /\bse ha realizado una compra por (?:CLP ?)?\$ ?(\d{1,3}(?:\.\d{3}){1,2}|\d{1,9}) con (?:cargo a |tu )(?:tu )?(cuenta|tarjeta de (?:d[eé]bito|cr[eé]dito))(?: (?:terminada en )?[*X•]{2,12} ?\d{4})? en (.{1,80}?) el (\d\d)[/-](\d\d)[/-](20\d\d) (?:a las )?([01]\d|2[0-3]):([0-5]\d)(?=[. ]|$)/i.exec(
+    /\bse ha realizado una compra por (?:CLP ?)?\$ ?(\d{1,3}(?:\.\d{3}){1,2}|\d{1,9}) con (?:cargo a )?(?:tu )?(cuenta|tarjeta de (?:d[eé]bito|cr[eé]dito))(?: (?:terminada en )?[*X•]{2,12} ?\d{4})? en (.{1,80}?) el (\d\d)[/-](\d\d)[/-](20\d\d) (?:a las )?([01]\d|2[0-3]):([0-5]\d)(?=[. ]|$)/i.exec(
       body,
     )
   if (!match) return null
@@ -57,4 +58,66 @@ export function parsePurchase(raw: string) {
     method,
     category: classify(merchant),
   }
+}
+
+// A transfer receipt contains beneficiary identifiers and a free-form message.
+// Only extract the amount. Never infer its date from delivery time.
+export function parseNotice(raw: string, subject: string) {
+  const body = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
+  if (
+    body.length > 50000 ||
+    /rechaz|anula|revers|devolu|pendiente|intento|\bUSD\b|d[oó]lares/i.test(subject + ' ' + body)
+  )
+    return null
+  if (/\btransferencia\b/i.test(body)) {
+    if (
+      !/^Comprobante de Transferencia a terceros$/i.test(subject.trim()) ||
+      !/has realizado una transferencia a terceros en forma exitosa con el siguiente detalle:? origen\b/i.test(
+        body,
+      ) ||
+      !/\bdestino\b/i.test(body) ||
+      body.match(/\bmonto\b/gi)?.length !== 1 ||
+      /\b(?:compra|avance) por\b/i.test(body)
+    )
+      return null
+    const value = /\bmonto \$ ?(\d{1,3}(?:\.\d{3}){1,2}|\d{1,9})(?= mensaje\b|$)/i.exec(body)
+    const amount = value && -Number(value[1].replaceAll('.', ''))
+    if (!amount) return null
+    return {
+      merchant: 'Transferencia a terceros',
+      method: 'Transferencia',
+      amount,
+      date: null,
+      purchaseTime: null,
+      category: null,
+      reviewOnly: true,
+    }
+  }
+  if (/\bavance por\b/i.test(body)) {
+    if (
+      !/^Avance con Tarjeta de Cr[eé]dito$/i.test(subject.trim()) ||
+      body.match(/\b(?:compra|avance) por\b/gi)?.length !== 1
+    )
+      return null
+    const found =
+      /\bse ha realizado un avance por \$ ?(\d{1,3}(?:\.\d{3}){1,2}|\d{1,9}) con tarjeta de cr[eé]dito [*X•]{2,12} ?\d{4} el (\d\d)\/(\d\d)\/(20\d\d) ([01]\d|2[0-3]):([0-5]\d)(?=[. ]|$)/i.exec(
+        body,
+      )
+    if (!found) return null
+    const [, value, d, m, y, h, min] = found
+    const amount = -Number(value.replaceAll('.', ''))
+    const date = y + '-' + m + '-' + d
+    if (!amount || !validDate(date)) return null
+    return {
+      merchant: 'Avance en efectivo',
+      method: 'Crédito',
+      date,
+      purchaseTime: h + ':' + min,
+      amount,
+      category: 'Traspaso',
+      reviewOnly: true,
+    }
+  }
+  const purchase = parsePurchase(body)
+  return purchase && { ...purchase, reviewOnly: false }
 }
