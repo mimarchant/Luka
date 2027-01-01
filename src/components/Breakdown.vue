@@ -7,7 +7,7 @@ defineProps<{ expanded?: boolean }>()
 const store = useLedger()
 const segments = computed(() => {
   let offset = 0
-  const nonempty = store.totals.breakdown.filter((item) => item.count)
+  const nonempty = store.totals.breakdown.filter((item) => item.share > 0)
   return nonempty.map(({ name, share }) => {
     const start = offset
     const width = share * 100
@@ -48,7 +48,7 @@ const segments = computed(() => {
           />
         </svg>
         <span
-          >Total gastos<b>{{ store.money(store.totals.expenses) }}</b></span
+          >Gastos netos<b>{{ store.money(store.totals.expenses) }}</b></span
         >
       </div>
       <div class="legend">
@@ -71,5 +71,8 @@ const segments = computed(() => {
         </button>
       </div>
     </div>
+    <small v-if="store.totals.breakdown.some((item) => item.total < 0)"
+      >Las devoluciones reducen el gasto. El gráfico distribuye solo los totales positivos.</small
+    >
   </section>
 </template>

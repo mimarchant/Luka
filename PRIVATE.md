@@ -12,7 +12,7 @@ La demo usa `npm run dev` o `npm run build` y tiene su propio service worker. Us
 
 Para una instalación personal con Gmail puedes usar el botón de Google y el Worker sin contratar Zero Trust. El inicio de sesión solo confirma la identidad y es independiente del reenvío de alertas.
 
-1. Crea una base D1 exclusiva para Luka si todavía no la tienes. Configura el ID en una copia privada de `wrangler.jsonc` y habilita `workers_dev` para la URL de producción si usas ese dominio. Mantén `preview_urls` en falso y `run_worker_first` en verdadero. Aplica las migraciones de D1 hasta `0003_google_sessions.sql` antes de habilitar Google.
+1. Crea una base D1 exclusiva para Luka si todavía no la tienes. Configura el ID en una copia privada de `wrangler.jsonc` y habilita `workers_dev` para la URL de producción si usas ese dominio. Mantén `preview_urls` en falso y `run_worker_first` en verdadero. Aplica las migraciones de D1 hasta `0004_credit_category.sql` antes de publicar esta versión.
 2. En [Google Auth Platform](https://console.cloud.google.com/auth/overview) usa un proyecto personal, una audiencia externa de prueba y un cliente OAuth de tipo **Aplicación web**. Añade la cuenta propietaria como usuario de prueba. En **Orígenes autorizados de JavaScript** registra solo el origen HTTPS exacto de producción, sin ruta ni barra final. El botón usa una ventana emergente. No requiere URI de redirección, secreto de cliente ni permisos de la API de Gmail.
 3. En el Worker de producción configura `OWNER_EMAIL` como secreto con la dirección completa de Gmail. Añade `GOOGLE_CLIENT_ID` con el ID público del cliente web. Usa variables de ejecución del Worker. No pongas datos personales en Git, el frontend ni los registros.
 4. Compila con `npm run build:private`. Si despliegas desde el equipo usa `npx wrangler deploy --keep-vars --config wrangler.private.jsonc`. Si tienes Workers Builds, confirma que el despliegue desde main mantiene las variables y la base de producción.
@@ -33,7 +33,7 @@ El endpoint POST `/hooks/resend` queda inactivo sin configuración. Para probarl
 
 ### Configurar la lectura de compras
 
-1. Aplica las migraciones pendientes, incluida `0002_imports.sql`, antes de actualizar el Worker. Sirve el build privado y comprueba primero el acceso del propietario.
+1. Aplica las migraciones pendientes, incluida `0004_credit_category.sql`, antes de actualizar el Worker. Sirve el build privado y comprueba primero el acceso del propietario.
 2. En [Resend Inbound](https://resend.com/features/inbound), elige una dirección exclusiva y difícil de adivinar. Configura la dirección y el webhook como se indica arriba. Concede a la clave solo los permisos necesarios para consultar correos entrantes. Carga los valores con Wrangler cuando solicite cada uno. Mantén las claves fuera del cliente y de Git.
 
 ```sh
@@ -41,8 +41,8 @@ npx wrangler secret put RESEND_API_KEY --config wrangler.private.jsonc
 npx wrangler secret put BANK_SENDER --config wrangler.private.jsonc
 ```
 
-3. Usa en `BANK_SENDER` la dirección completa del remitente, sin el nombre visible. Para probar, configura primero un remitente de prueba controlado por ti. El Worker solo lee el mensaje si tiene las dos variables y el destinatario coincide. Si faltan, queda el ID recibido y no se reprocesa automáticamente. Puedes reenviar el evento desde Resend una vez configurado.
-4. En [Gmail](https://support.google.com/mail/answer/10957?hl=es), añade la dirección de reenvío y completa la verificación desde la bandeja de Resend. Deja desactivado el reenvío general. Filtra solo el remitente esperado y el asunto «Cargo en Cuenta». Nunca reenvíes todo el buzón, códigos de acceso ni mensajes de recuperación. Gmail enviará una copia del correo completo al proveedor. Revisa su retención antes de usar datos reales.
+3. Usa en `BANK_SENDER` la dirección completa del remitente, sin el nombre visible. Para probar, configura primero un remitente de prueba controlado por ti. El Worker solo lee el mensaje si tiene las dos variables y el destinatario coincide. Si faltan, queda el ID recibido y no se reprocesa automáticamente. Una vez configurado, usa **Avisos → Reintentar lectura**. Si un filtro de Gmail deja de coincidir con el remitente, el mensaje nunca llega a Luka. Verifica periódicamente el filtro contra la cartola.
+4. En [Gmail](https://support.google.com/mail/answer/10957?hl=es), añade la dirección de reenvío y completa la verificación desde la bandeja de Resend. Deja desactivado el reenvío general. Filtra solo el remitente esperado y el asunto «Cargo en Cuenta». Nunca reenvíes todo el buzón, códigos de acceso ni mensajes de recuperación. Gmail enviará una copia del correo completo al proveedor. Según la [retención de Resend](https://resend.com/docs/knowledge-base/account-quotas-and-limits), el plazo general es de 30 días. En el producto Inboxes los hilos, mensajes y adjuntos se conservan hasta eliminarlos. Los comprobantes de transferencias pueden incluir datos de terceros. Evalúa usar la cartola para estas operaciones antes de ampliar un filtro.
 5. Comprueba la entrega con un ejemplo inventado. Abre **Avisos**, verifica los datos y elige una categoría. **Recordar para este comercio** guarda una regla para futuros avisos. Cambia el remitente de prueba y el filtro por el remitente bancario verificado antes de usarlo.
 
 Ejemplo sintético para el asunto «Cargo en Cuenta» en el formato admitido.
@@ -57,13 +57,37 @@ Ejemplo sintético para el asunto «Cargo en Cuenta» en el formato admitido.
 - El Worker obtiene el texto o HTML desde la API de Resend y lo procesa en memoria. No guarda el mensaje, el saludo, los dígitos de cuenta ni adjuntos en D1. Se conservan ID, estado y hora de recepción. Los campos extraídos se guardan durante la revisión y se limpian de la bandeja al resolverla. La ficha del gasto conserva fecha y hora local, monto, comercio, categoría y método. «Cuenta» no distingue tarjeta física de Apple Pay.
 - Las pruebas usan una D1 temporal y Resend simulado. Antes de activar reenvíos reales verifica que el endpoint está protegido, que el mensaje de prueba se procesa exactamente una vez y que una identidad ajena no puede consultar la bandeja. No subas correos ni capturas con datos personales al repositorio.
 
+## Movimientos y conciliación
+
+- **Flujo del mes** suma ingresos y resta gastos netos. Las devoluciones se descuentan de la categoría en el mes del abono. Cuando una categoría queda negativa, el gráfico reparte los porcentajes entre las categorías con gasto neto positivo.
+- Para corregir monto, fecha, descripción, tipo o categoría, abre el movimiento. En los manuales puedes escoger cuenta, efectivo o crédito. Cambiar la fecha a otro mes abre ese periodo. Eliminar requiere confirmación y mantiene el identificador de aviso resuelto para que un reintento de Resend no lo registre otra vez.
+- Si ya registraste las compras a crédito, clasifica el pago de la tarjeta como **Traspaso saliente** de tu cuenta. Un avance a crédito se sugiere como traspaso y queda en revisión. Registra las compras de ese efectivo al realizarlas. Las comisiones son gastos separados.
+- Las transferencias a terceros esperan una fecha y una categoría. El comprobante admitido carece de fecha. Se usa una descripción genérica para evitar guardar nombre, RUT, cuentas o mensaje del destinatario. Tanto estas transferencias como los avances y los reintentos manuales requieren revisión incluso con automatización opcional.
+- Si la lectura falla, el aviso queda disponible para reintentar o descartar. Un remitente inesperado nunca genera un movimiento. La bandeja marca posibles duplicados por fecha y monto. Al recibir un 503, busca el evento `luka_unavailable` en los logs del Worker. Los códigos omiten el cuerpo de la solicitud, identificadores y mensajes de excepción. La persistencia de logs depende de la configuración de Cloudflare.
+
+En **Movimientos → Conciliar cartola** elige el mes de una sola cuenta y un CSV UTF-8 de hasta 1 MB y 1.000 filas. Sirven coma, punto y coma y tabulación. Las fechas deben ser DD/MM/AAAA, DD-MM-AAAA o AAAA-MM-DD. Usa pesos enteros y una descripción de hasta 80 caracteres. Cada fila debe ocupar una línea. Ejemplo ficticio para noviembre de 2025.
+
+```csv
+Fecha;Descripción;Cargo;Abono
+01/11/2025;Sueldo;;800000
+02/11/2025;Compra de ejemplo;15990;
+03/11/2025;Pago tarjeta;27500;
+```
+
+También se admite una columna Monto con signo en lugar de Cargo y Abono. Exporta las planillas como CSV antes de usarlas. Confirma que los valores estén en CLP. El lector rechaza divisas ajenas identificadas y fracciones. Ante una fila inválida corrige el archivo y vuelve a cargarlo.
+
+Ingresa el saldo inicial y, opcionalmente, el saldo de cierre informado por el banco. La vista compara el cierre calculado del archivo con el de Luka y proyecta la diferencia tras la selección. Cuenta los traspasos bancarios y excluye crédito y efectivo. El archivo y los saldos quedan en la página hasta cerrar el diálogo. El saldo inicial sirve para esta comparación puntual y no se arrastra al siguiente mes.
+
+Las coincidencias por fecha, monto y descripción se asignan una a una. Si cambia la glosa, revisa la advertencia antes de agregar una fila. Una diferencia total de cero puede ocultar movimientos que se compensan. Revisa las filas sin pareja. Se envían al Worker solo las filas marcadas con sus descripciones y categorías, hasta 40 por lote. Evita descripciones con identificadores personales. La repetición de una misma fila se identifica por fecha, importe, texto y número de aparición. Cambiar estos datos en otro archivo puede producir un duplicado. **Exportar mes** genera un CSV local de todos los movimientos del periodo, incluidos efectivo y crédito.
+
 ## API del propietario
 
 - GET `/api/imports` muestra hasta 50 pendientes. Actualiza la bandeja para ver más tras resolverlos.
-- POST `/api/imports/:id` acepta `{"action":"dismiss"}` o `{"action":"confirm","category":"Alimentación","remember":true}`. Una resolución repetida devuelve 409.
+- POST `/api/imports/:id` acepta `{"action":"retry"}`, `{"action":"dismiss"}` o `{"action":"confirm","category":"Alimentación","remember":true}`. Añade `date` en formato ISO para transferencias sin fecha. Una resolución repetida devuelve 409.
 - GET `/api/movements?month=2026-12` devuelve el mes solicitado.
-- POST `/api/movements` recibe fecha ISO local, comercio, importe entero en CLP y categoría. Los ingresos son positivos con categoría Ingreso. Los gastos son negativos. El método se asigna en el servidor.
-- PATCH `/api/movements/:id` cambia la categoría de un gasto.
+- POST `/api/movements` recibe fecha ISO local, comercio, importe entero en CLP y categoría. Los ingresos son positivos con categoría Ingreso. Los gastos son negativos. Los traspasos llevan categoría Traspaso y las devoluciones llevan monto positivo con categoría de gasto. El campo opcional `account` admite Manual, Crédito o Efectivo.
+- PUT `/api/movements/:id` edita los campos anteriores y conserva el origen importado y la hora. DELETE con cuerpo JSON vacío elimina un movimiento. PATCH permite cambiar la categoría de un gasto.
+- POST `/api/statement` recibe un arreglo de filas con los campos del movimiento y `occurrence` desde 1. El Worker valida el lote completo antes de escribir en D1.
 
 Las escrituras requieren JSON y un encabezado Origin igual al origen del Worker. El siguiente cuerpo es un ejemplo ficticio para POST.
 

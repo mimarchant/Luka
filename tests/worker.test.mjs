@@ -142,6 +142,8 @@ test('Resend rejects unsigned requests and stores only a unique ID for the confi
   assert.equal(entries.results.length, 1)
   assert.equal(entries.results[0].email_id, 'example-id')
   assert.ok(entries.results[0].received_at > 0)
+  assert.equal(entries.results[0].reason, 'unconfigured')
+  assert.equal((await call('POST', { action: 'dismiss' }, '/api/imports/example-id')).status, 200)
 })
 
 test('signed forwarded mail, review, auto mode, duplicates and recovery', async () => {
@@ -198,6 +200,8 @@ test('signed forwarded mail, review, auto mode, duplicates and recovery', async 
   mail.text = mail.text.replace('UBER EATS', 'JUMBO')
   fail = true
   assert.equal((await deliver('retry')).status, 503)
+  assert.equal((await pending())[0].reason, 'read_failed')
+  assert.equal((await decide('retry')).status, 409)
   fail = false
   assert.equal((await deliver('retry')).status, 204)
   const before = fetched
@@ -206,7 +210,8 @@ test('signed forwarded mail, review, auto mode, duplicates and recovery', async 
   assert.equal((await list()).length, 2)
   mail.text = mail.text.replace('JUMBO', 'Comercio nuevo')
   await deliver('unknown')
-  assert.equal((await pending())[0].reason, 'unknown')
+  assert.equal((await pending())[0].reason, 'duplicate') // same day and amount, different label
+  assert.equal((await pending())[0].category, null)
   assert.equal(
     (
       await call(
@@ -229,6 +234,27 @@ test('signed forwarded mail, review, auto mode, duplicates and recovery', async 
   await decide('unsupported', 'dismiss')
   mail.from = 'alerts@example.org <another@example.org>'
   await deliver('wrong-sender')
+  assert.equal((await pending())[0].reason, 'sender_changed')
+  assert.equal((await pending())[0].merchant, null)
+  assert.equal((await decide('wrong-sender')).status, 409)
+  const retry = (id) =>
+    imports.request(
+      origin + '/api/imports/' + id,
+      {
+        method: 'POST',
+        headers: { origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'retry' }),
+      },
+      config,
+    )
+  assert.equal((await retry('never-received')).status, 409)
+  mail.from = config.BANK_SENDER
+  mail.text =
+    'Se ha realizado una compra por $8.550 con Tarjeta de Crédito ****0000 en JUMBO el 12/04/2025 16:12.'
+  assert.equal((await retry('wrong-sender')).status, 200)
+  assert.equal((await pending())[0].status, 'review')
+  assert.equal((await retry('wrong-sender')).status, 409)
+  await decide('wrong-sender', 'dismiss')
   assert.deepEqual(await pending(), [])
   assert.equal((await list()).length, 4)
 })
@@ -387,4 +413,121 @@ test('Google session expiry is checked server-side', async () => {
     .split(';')[0]
   await env.DB.prepare('UPDATE google_sessions SET expires_at = 1').run()
   assert.equal((await get('/api/imports', cookie)).status, 401)
+})
+
+test('edit, reclassify, move months and delete without changing the source or reopening mail', async () => {
+  const url = path + '/resend-review'
+  assert.equal((await call('PUT', { ...expense, date: '2025-02-30' }, url)).status, 400)
+  assert.equal((await call('PUT', { ...expense, amount: 5.5 }, url)).status, 400)
+  for (const category of ['Traspaso', 'Ocio', 'Ingreso']) {
+    const res = await call(
+      'PUT',
+      { ...expense, category, amount: 7000, date: '2024-05-12', method: 'Manual' },
+      url,
+    )
+    const edited = await res.json()
+    assert.equal(edited.category, category)
+    assert.equal(edited.method, 'Cuenta')
+    assert.equal(edited.purchaseTime, '16:12')
+    assert.equal(edited.merchant, expense.merchant)
+    assert.equal(edited.amount, 7000)
+    assert.equal(
+      (await (await call('GET', undefined, path + '?month=2024-05')).json())[0].category,
+      category,
+    )
+  }
+  assert.equal((await call('DELETE', {}, url, 'https://other.example')).status, 403)
+  assert.equal((await call('DELETE', {}, url)).status, 200)
+  assert.equal((await call('DELETE', {}, url)).status, 404)
+  assert.equal((await call('PUT', expense, url)).status, 404)
+  assert.equal(
+    await env.DB.prepare("SELECT status FROM inbox WHERE email_id='review'").first('status'),
+    'imported',
+  )
+})
+
+test('CSV is validated before batch write, idempotent across changes and distinguishes identical occurrences', async () => {
+  const post = (items) => call('POST', items, '/api/statement')
+  const line = { ...expense, date: '2024-01-03', category: 'Traspaso', occurrence: 1 }
+  for (const bad of [
+    { amount: 0 },
+    { occurrence: 0 },
+    { date: '2024-02-01' },
+    { date: '2099-01-01' },
+    { category: 'Ingreso' },
+  ])
+    assert.equal((await post([line, { ...line, ...bad }])).status, 400)
+  assert.equal((await post(Array(41).fill(line))).status, 400)
+  const batch = [line, { ...line, occurrence: 2 }, { ...line, amount: 300, category: 'Ocio' }]
+  assert.deepEqual(await (await post(batch)).json(), { inserted: 3 })
+  assert.deepEqual(await (await post(batch.map((r) => ({ ...r, category: 'Compras' })))).json(), {
+    inserted: 0,
+  })
+  const rows = await (await call('GET', undefined, path + '?month=2024-01')).json()
+  assert.equal(rows.length, 3)
+  assert.ok(rows.every((r) => r.method === 'Cartola'))
+  assert.equal(rows.find((r) => r.amount > 0).category, 'Ocio')
+})
+
+test('transfers need a date, advances stay in review, and beneficiary details stay out of D1', async () => {
+  const { receive } = await import('../worker/imports.ts')
+  const config = {
+    ...env,
+    RESEND_API_KEY: 'test',
+    BANK_SENDER: 'bank@example.org',
+    BANK_IMPORT_MODE: 'auto',
+  }
+  const sample = { from: config.BANK_SENDER, received_for: [env.RESEND_INBOX], to: [env.OWNER_EMAIL] }
+  await receive(config, 'transfer', async (id) => ({
+    ...sample,
+    id,
+    subject: 'Comprobante de Transferencia a terceros',
+    text: 'Has realizado una Transferencia a terceros en forma exitosa con el siguiente detalle: Origen Cuenta 0000 Destino Nombre y Apellido Persona Ficticia Rut 00000000-0 Monto\t$8.200 Mensaje Dato privado',
+  }))
+  const transfer = await env.DB.prepare("SELECT * FROM inbox WHERE email_id='transfer'").first()
+  assert.equal(transfer.status, 'review')
+  assert.equal(transfer.date, null)
+  assert.equal(transfer.amount, -8200)
+  assert.doesNotMatch(JSON.stringify(transfer), /0000|Ficticia|privado/)
+  const confirm = (date) =>
+    call(
+      'POST',
+      { action: 'confirm', category: 'Servicios', date, remember: true },
+      '/api/imports/transfer',
+    )
+  assert.equal((await confirm()).status, 409)
+  assert.equal((await confirm('2024-02-31')).status, 400)
+  assert.equal((await confirm('2024-02-28')).status, 200)
+  assert.equal(
+    await env.DB.prepare("SELECT date FROM movements WHERE id='resend-transfer'").first('date'),
+    '2024-02-28',
+  )
+  await receive(config, 'advance', async (id) => ({
+    ...sample,
+    id,
+    subject: 'Avance con Tarjeta de Crédito',
+    text: 'Se ha realizado un avance por $15.000 con Tarjeta de Crédito ****0000 el 15/03/2024 07:18.',
+  }))
+  assert.equal(
+    await env.DB.prepare(
+      "SELECT category FROM inbox WHERE email_id='advance' AND status='review'",
+    ).first('category'),
+    'Traspaso',
+  )
+  assert.equal(
+    (await call('POST', { action: 'confirm', category: 'Traspaso' }, '/api/imports/advance')).status,
+    200,
+  )
+})
+
+test('manual credit and cash do not block a bank line, but a matching debit does', async () => {
+  const row = { ...expense, date: '2023-05-01' }
+  const manual = await (await call('POST', { ...row, account: 'Crédito' })).json()
+  assert.equal(manual.method, 'Crédito')
+  const update = (account) => call('PUT', { ...row, account }, path + '/' + manual.id)
+  const upload = async () => (await call('POST', [{ ...row, occurrence: 1 }], '/api/statement')).json()
+  assert.equal((await (await update('Manual')).json()).method, 'Manual')
+  assert.equal((await upload()).inserted, 0)
+  assert.equal((await (await update('Efectivo')).json()).method, 'Efectivo')
+  assert.equal((await upload()).inserted, 1)
 })

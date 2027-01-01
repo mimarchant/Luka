@@ -3,6 +3,7 @@ import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { Movement } from '../src/ledger.ts'
 
 export const movements = sqliteTable('movements', {
+  creditCategory: text('credit_category').$type<Exclude<Movement['category'], 'Ingreso'>>(),
   purchaseTime: text('purchase_time'),
   id: text('id').primaryKey(),
   date: text('date').notNull(),

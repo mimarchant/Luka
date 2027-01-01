@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { inbox } from './schema.ts'
-import { parsePurchase, plainText } from './purchase.ts'
+import { parseNotice, plainText } from './purchase.ts'
 
 export interface ImportConfig {
   DB: D1Database
@@ -54,11 +54,22 @@ export async function resolveImport(
   id: string,
   choice: string | null,
   remember = false,
+  suppliedDate: string | null = null,
 ) {
   const state = choice === null ? 'dismissed' : 'imported'
   const commands = []
   if (choice !== null) {
-    if (remember)
+    const review = await db
+      .prepare("SELECT date,method,merchant FROM inbox WHERE email_id=? AND status='review'")
+      .bind(id)
+      .first()
+    if (!review || (!review.date && !suppliedDate)) return false
+    if (
+      remember &&
+      choice !== 'Traspaso' &&
+      review.method !== 'Transferencia' &&
+      review.merchant !== 'Avance en efectivo'
+    )
       commands.push(
         db
           .prepare(
@@ -72,17 +83,17 @@ export async function resolveImport(
       db
         .prepare(
           `INSERT INTO movements (id, merchant, date, amount, category, method,purchase_time)
-    SELECT 'resend-' || email_id, merchant, date, amount, ?, method,purchase_time FROM inbox
+    SELECT 'resend-' || email_id, merchant, COALESCE(date,?), amount, ?, method,purchase_time FROM inbox
     WHERE email_id=? AND status='review'`,
         )
-        .bind(choice, id),
+        .bind(suppliedDate, choice, id),
     )
   }
   commands.push(
     db
       .prepare(
         `UPDATE inbox SET status=?, purchase_time=NULL, merchant=NULL, date=NULL, amount=NULL,
-  method=NULL, category=NULL, reason=NULL WHERE email_id=? AND status IN ${choice === null ? "('review','unsupported')" : "('review')"}`,
+  method=NULL, category=NULL, reason=NULL WHERE email_id=? AND status IN ${choice === null ? "('review','unsupported','received')" : "('review')"}`,
       )
       .bind(state, id),
   )
@@ -93,34 +104,48 @@ export async function resolveImport(
 export async function receive(env: ImportConfig, id: string, read = fetchMessage) {
   const db = drizzle(env.DB)
   await db.insert(inbox).values({ emailId: id }).onConflictDoNothing()
-  if (!env.RESEND_API_KEY || !env.BANK_SENDER || !env.RESEND_INBOX) return
+  return processPending(env, id, read)
+}
+
+export class ReadFailure extends Error {}
+
+export async function processPending(env: ImportConfig, id: string, read = fetchMessage) {
+  const db = drizzle(env.DB)
   const pending = and(eq(inbox.emailId, id), eq(inbox.status, 'received'))
-  if (!(await db.select().from(inbox).where(pending)).length) return
+  if (!(await db.select().from(inbox).where(pending)).length) return false
+  const flag = async (reason: string) => {
+    await db.update(inbox).set({ reason }).where(pending)
+    return true
+  }
+  if (!env.RESEND_API_KEY || !env.BANK_SENDER || !env.RESEND_INBOX) return flag('unconfigured')
 
   // Transient failures leave the row retriable. No message body or headers go to D1.
-  const mail = await read(id, env.RESEND_API_KEY)
-  if (
-    mail.id !== id ||
-    !deliveredTo(mail, env.RESEND_INBOX) ||
-    !senderMatches(mail.from, env.BANK_SENDER)
-  ) {
-    await db.update(inbox).set({ status: 'dismissed' }).where(pending)
-    return
+  let mail: Received
+  try {
+    mail = await read(id, env.RESEND_API_KEY)
+  } catch {
+    await flag('read_failed')
+    throw new ReadFailure()
   }
+  if (mail?.id !== id || !deliveredTo(mail, env.RESEND_INBOX)) return flag('mismatch')
+  if (!senderMatches(mail.from, env.BANK_SENDER)) return flag('sender_changed')
   const raw = mail.text?.trim() || plainText(mail.html ?? '')
-  const purchase = parsePurchase(raw)
+  const purchase = parseNotice(raw, mail.subject)
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago' }).format(new Date())
-  if (!purchase || purchase.date > today || /rechaz|anula|revers|devolu|pendiente/i.test(mail.subject)) {
-    await db.update(inbox).set({ status: 'unsupported' }).where(pending)
-    return
+  if (!purchase || (purchase.date && purchase.date > today)) {
+    await db.update(inbox).set({ status: 'unsupported', reason: null }).where(pending)
+    return true
   }
   const { date, amount, merchant, method, purchaseTime } = purchase
-  const remembered = await env.DB.prepare('SELECT category FROM merchant_categories WHERE merchant=?')
-    .bind(merchant)
-    .first<string>('category')
+  const remembered = purchase.reviewOnly
+    ? null
+    : await env.DB.prepare('SELECT category FROM merchant_categories WHERE merchant=?')
+        .bind(merchant)
+        .first<string>('category')
   const category = remembered ?? purchase.category
   // An opt-in forwarding rule is a trust decision. A Svix signature alone authenticates only Resend.
   const auto =
+    !purchase.reviewOnly &&
     env.BANK_IMPORT_MODE === 'auto' &&
     !!category &&
     !!env.OWNER_EMAIL &&
@@ -149,7 +174,7 @@ export async function receive(env: ImportConfig, id: string, read = fetchMessage
     merchant,
   )
   const done = env.DB.prepare(
-    `UPDATE inbox SET status='imported' WHERE email_id=? AND status='received'
+    `UPDATE inbox SET status='imported', reason=NULL WHERE email_id=? AND status='received'
     AND EXISTS(SELECT 1 FROM movements WHERE id=?)`,
   ).bind(id, key)
   const review = env.DB.prepare(
@@ -158,4 +183,5 @@ export async function receive(env: ImportConfig, id: string, read = fetchMessage
     THEN 'duplicate' WHEN ? IS NULL THEN 'unknown' ELSE 'confirm' END WHERE email_id=? AND status='received'`,
   ).bind(purchaseTime, date, merchant, amount, method, category, date, amount, merchant, category, id)
   await env.DB.batch([insert, done, review])
+  return true
 }

@@ -34,8 +34,9 @@ const waves = Array.from(
       <path v-for="d in waves" :key="d" :d="d" fill="none" stroke="url(#gradient)" stroke-width=".85" />
     </svg>
     <div class="relative">
-      <div class="flex items-center gap-3">Saldo del mes <span class="currency">CLP</span></div>
+      <div class="flex items-center gap-3">Flujo del mes <span class="currency">CLP</span></div>
       <strong class="block">{{ store.money(store.totals.balance) }}</strong>
+      <div class="text-xs">Ingresos menos gastos netos, sin traspasos.</div>
     </div>
     <div class="flex relative">
       <div class="stat">
@@ -47,7 +48,7 @@ const waves = Array.from(
       <div class="stat">
         <span><ArrowUpRight :size="20" /></span>
         <div>
-          Gastos<b>{{ store.money(store.totals.expenses) }}</b>
+          Gastos netos<b>{{ store.money(store.totals.expenses) }}</b>
         </div>
       </div>
     </div>
