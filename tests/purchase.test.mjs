@@ -52,3 +52,25 @@ test('Cargo en Cuenta preserves local time and discards the greeting and masked 
     category: null,
   })
 })
+
+test('the four synthetic notices use the same reader as the Worker', async () => {
+  const { samples, parseNotice } = await import('../src/notice.ts')
+  const notices = samples.map((s) => parseNotice(s.text, s.subject))
+  assert.deepEqual(
+    notices.map((r) => r?.amount),
+    [-6250, -4800, -10000, -2500],
+  )
+  assert.deepEqual(
+    notices.map((r) => r?.category),
+    ['Alimentación', 'Ocio', 'Traspaso', null],
+  )
+  assert.equal(notices[3].date, null)
+})
+test('missing configuration takes precedence over historical deliveries', async () => {
+  const { connectionLabel } = await import('../src/notice.ts')
+  const config = { receiving: true, reading: true, automatic: false, lastReceived: 123 }
+  assert.equal(connectionLabel({ ...config, receiving: false }), 'Recepción sin configurar')
+  assert.equal(connectionLabel({ ...config, reading: false }), 'Falta configurar la lectura')
+  assert.equal(connectionLabel({ ...config, lastReceived: null }), 'Esperando el primer aviso')
+  assert.equal(connectionLabel(config), 'Avisos recibidos')
+})

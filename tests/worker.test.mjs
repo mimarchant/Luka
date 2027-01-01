@@ -531,3 +531,37 @@ test('manual credit and cash do not block a bank line, but a matching debit does
   assert.equal((await (await update('Efectivo')).json()).method, 'Efectivo')
   assert.equal((await upload()).inserted, 1)
 })
+
+test('only the owner sees delivery state, without mail credentials or addresses', async () => {
+  const url = origin + '/api/imports?summary=1'
+  assert.equal((await worker.request(url, {}, env)).status, 401)
+  const config = {
+    ...env,
+    RESEND_WEBHOOK_SECRET: 'secret-signing',
+    RESEND_API_KEY: 'key-no-leaks',
+    RESEND_INBOX: 'test-inbox@example.org',
+    BANK_SENDER: 'sender-test@example.org',
+  }
+  const get = async (overrides = {}) => {
+    const res = await app.request(url, {}, { ...config, ...overrides })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('cache-control'), /no-store/)
+    const data = await res.json()
+    assert.doesNotMatch(JSON.stringify(data), /secret-signing|key-no-leaks|@example.org/)
+    assert.ok(Array.isArray(data.items))
+    return data.connection
+  }
+  const delivery = await get()
+  assert.equal(delivery.automatic, false)
+  assert.equal(delivery.receiving, true)
+  assert.equal(delivery.reading, true)
+  assert.equal(
+    delivery.lastReceived,
+    await env.DB.prepare('SELECT MAX(received_at) AS last FROM inbox').first('last'),
+  )
+  assert.equal((await get({ BANK_SENDER: ' ' })).reading, false)
+  assert.equal((await get({ RESEND_API_KEY: undefined })).reading, false)
+  assert.equal((await get({ RESEND_INBOX: undefined })).receiving, false)
+  assert.equal((await get({ RESEND_WEBHOOK_SECRET: undefined })).receiving, false)
+  assert.equal((await get({ BANK_IMPORT_MODE: 'auto' })).automatic, true)
+})
