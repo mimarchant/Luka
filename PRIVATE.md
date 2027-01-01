@@ -31,6 +31,12 @@ El Worker verifica la firma de Google, el emisor, la audiencia, la vigencia, el 
 
 El endpoint POST `/hooks/resend` queda inactivo sin configuración. Para probarlo, registra el evento `email.received` en Resend y configura el secreto de firma con `npx wrangler secret put RESEND_WEBHOOK_SECRET --config wrangler.private.jsonc` y el destinatario exacto con `npx wrangler secret put RESEND_INBOX --config wrangler.private.jsonc`. Si usas Cloudflare Access, exceptúa exclusivamente la ruta exacta del webhook del inicio de sesión interactivo. El Worker valida la firma Svix sobre el cuerpo original y la marca de tiempo. No excluyas el dominio entero ni la API.
 
+### Probar el lector desde el teléfono
+
+En Safari, abre la dirección de Luka y usa Compartir → Agregar a Inicio. Activa Abrir como app web. Entra desde el ícono con la cuenta autorizada y abre **Avisos → Probar el lector con un ejemplo**. Elige compra en cuenta, compra con crédito, avance o transferencia. Esta prueba ejecuta el mismo lector en el dispositivo con datos ficticios. No consulta Gmail, no envía los ejemplos ni guarda movimientos.
+
+La bandeja indica si faltan ajustes para recibir o leer mensajes y cuál fue la última entrega al Worker, incluso si el aviso se descartó. Tener los ajustes cargados no acredita que las credenciales sean válidas o el filtro de Gmail funcione. Una entrega firmada tampoco acredita que el correo proceda del banco. Mantén la revisión manual durante las pruebas.
+
 ### Configurar la lectura de compras
 
 1. Aplica las migraciones pendientes, incluida `0004_credit_category.sql`, antes de actualizar el Worker. Sirve el build privado y comprueba primero el acceso del propietario.
@@ -82,7 +88,7 @@ Las coincidencias por fecha, monto y descripción se asignan una a una. Si cambi
 
 ## API del propietario
 
-- GET `/api/imports` muestra hasta 50 pendientes. Actualiza la bandeja para ver más tras resolverlos.
+- GET `/api/imports` muestra hasta 50 pendientes. Actualiza la bandeja para ver más tras resolverlos. Con `?summary=1` devuelve `items` y `connection` con indicadores de configuración, modo y última entrega en segundos Unix, sin exponer credenciales ni direcciones.
 - POST `/api/imports/:id` acepta `{"action":"retry"}`, `{"action":"dismiss"}` o `{"action":"confirm","category":"Alimentación","remember":true}`. Añade `date` en formato ISO para transferencias sin fecha. Una resolución repetida devuelve 409.
 - GET `/api/movements?month=2026-12` devuelve el mes solicitado.
 - POST `/api/movements` recibe fecha ISO local, comercio, importe entero en CLP y categoría. Los ingresos son positivos con categoría Ingreso. Los gastos son negativos. Los traspasos llevan categoría Traspaso y las devoluciones llevan monto positivo con categoría de gasto. El campo opcional `account` admite Manual, Crédito o Efectivo.

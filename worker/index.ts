@@ -146,7 +146,21 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
       .where(inArray(inbox.status, ['received', 'review', 'unsupported']))
       .orderBy(desc(inbox.receivedAt))
       .limit(50)
-    return c.json(items)
+    if (c.req.query('summary') !== '1') return c.json(items)
+    const { RESEND_WEBHOOK_SECRET, RESEND_INBOX, RESEND_API_KEY, BANK_SENDER, BANK_IMPORT_MODE } = c.env
+    // Configuration flags do not prove delivery. Include the last event even after dismissal.
+    const lastReceived = await c.env.DB.prepare('SELECT MAX(received_at) AS last FROM inbox').first<
+      number | null
+    >('last')
+    return c.json({
+      items,
+      connection: {
+        receiving: !!(RESEND_WEBHOOK_SECRET?.trim() && RESEND_INBOX?.trim()),
+        reading: !!(RESEND_API_KEY?.trim() && BANK_SENDER?.trim()),
+        automatic: BANK_IMPORT_MODE === 'auto',
+        lastReceived,
+      },
+    })
   })
   app.post('/api/imports/:id', async (c) => {
     const body = await c.req.json<Record<string, unknown>>().catch(() => null)

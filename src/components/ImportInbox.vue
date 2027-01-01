@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Inbox, X, RotateCw } from '@lucide/vue'
+import NoticeCheck from './NoticeCheck.vue'
+import type { Connection } from '../notice'
 import { today } from '../dates'
 import { api } from '../private'
 import { categoryNames, type Category } from '../ledger'
@@ -26,6 +28,8 @@ type Notice = {
     }
 )
 const store = useLedger()
+const connection = ref<Connection>()
+const opened = ref(false)
 const items = ref<Notice[]>([])
 const modal = ref<HTMLDialogElement>()
 const busy = ref(false)
@@ -46,7 +50,9 @@ async function update(item?: Notice, action?: 'dismiss' | 'confirm' | 'retry') {
 
       if (action === 'confirm') await store.refresh()
     }
-    items.value = await api<Notice[]>('/imports')
+    const data = await api<{ items: Notice[]; connection: Connection }>('/imports?summary=1')
+    items.value = data.items
+    connection.value = data.connection
   } catch {
     error.value = true
   } finally {
@@ -54,6 +60,7 @@ async function update(item?: Notice, action?: 'dismiss' | 'confirm' | 'retry') {
   }
 }
 function open() {
+  opened.value = true
   modal.value?.showModal()
   update()
 }
@@ -77,7 +84,7 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
   <button class="demo flex items-center gap-1" aria-label="Avisos del banco" @click="open">
     <Inbox :size="16" /> Avisos <b v-if="items.length">{{ items.length }}</b>
   </button>
-  <dialog ref="modal" aria-labelledby="notice-title">
+  <dialog ref="modal" @close="opened = false" aria-labelledby="notice-title">
     <div class="flex items-center gap-2">
       <h2 class="grow" id="notice-title">Avisos del banco</h2>
       <button class="icon" :disabled="busy" aria-label="Actualizar avisos" @click="update()">
@@ -85,14 +92,21 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
       </button>
       <button class="icon" aria-label="Cerrar" @click="modal?.close()"><X :size="18" /></button>
     </div>
-    <p class="muted mt-3">
+    <NoticeCheck v-if="opened && connection && !error" :connection="connection" />
+    <p class="muted mt-3" v-if="items.length">
       Los avisos pendientes quedan fuera del resumen. Verifica cada operación antes de confirmarla.
     </p>
     <p v-if="error" role="alert" class="mt-4">
       No pudimos actualizar los avisos. Revisa tu conexión y vuelve a cargar.
     </p>
     <p v-else-if="busy" role="status" class="mt-4">Actualizando…</p>
-    <p v-else-if="!items.length" role="status" class="mt-4">No hay avisos pendientes.</p>
+    <p
+      v-else-if="!items.length && connection?.receiving && connection.reading && connection.lastReceived"
+      role="status"
+      class="mt-4"
+    >
+      No hay avisos pendientes.
+    </p>
     <article v-for="item in items" :key="item.emailId">
       <template v-if="item.status === 'review'">
         <div class="flex justify-between gap-2">
