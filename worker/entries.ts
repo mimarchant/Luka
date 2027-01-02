@@ -24,6 +24,7 @@ export function entry(input: unknown, limit = today()) {
     typeof amount !== 'number' ||
     !Number.isSafeInteger(amount) ||
     !amount ||
+    (amount > 0 && label === 'Sin categoría') ||
     Math.abs(amount) > 999999999 ||
     !(category(label) || label === 'Traspaso' || (amount > 0 && label === 'Ingreso'))
   )

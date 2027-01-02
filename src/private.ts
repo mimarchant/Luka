@@ -1,6 +1,6 @@
 import type { Movement } from './ledger'
 export const isPrivate = import.meta.env.MODE === 'private'
-export type Entry = Omit<Movement, 'id' | 'method' | 'purchaseTime'> & { account?: string }
+export type Entry = Omit<Movement, 'id' | 'method' | 'purchaseTime'> & { account?: string; remember?: boolean }
 
 export async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   return api<T>('/movements' + path, method, body)

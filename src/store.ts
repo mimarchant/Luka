@@ -81,11 +81,22 @@ export const useLedger = defineStore('ledger', () => {
     }
   }
   if (isPrivate) watch(month, refresh, { immediate: true, flush: 'sync' })
+  async function syncPurchases() {
+    if (!isPrivate || loading.value || saving.value || loadError.value) return
+    const current = ++sequence
+    try {
+      const data = await request<Movement[]>('?month=' + monthKey.value)
+      if (current === sequence && !saving.value) saved.value = data
+    } catch {
+      // Keep the visible month intact across transient connectivity failures.
+    }
+  }
   async function change(id: string, category: Category) {
     if (!isPrivate) {
       edits.value[id] = category
       return
     }
+    if (!loading.value) sequence++
     saving.value = true
     try {
       const updated = await request<Movement>('/' + encodeURIComponent(id), 'PATCH', { category })
@@ -98,6 +109,7 @@ export const useLedger = defineStore('ledger', () => {
     day.value = today()
     const index = periods.value.findIndex((period) => period.key === entry.date.slice(0, 7))
     if (index < 0) throw new Error('invalid period')
+    if (!loading.value) sequence++
     saving.value = true
     try {
       await request<Movement>(id ? '/' + encodeURIComponent(id) : '', id ? 'PUT' : 'POST', entry)
@@ -109,6 +121,7 @@ export const useLedger = defineStore('ledger', () => {
     }
   }
   async function remove(id: string) {
+    if (!loading.value) sequence++
     saving.value = true
     try {
       await request('/' + encodeURIComponent(id), 'DELETE', {})
@@ -132,6 +145,7 @@ export const useLedger = defineStore('ledger', () => {
     month,
     day,
     syncDay,
+    syncPurchases,
     monthKey,
     remove,
     page,

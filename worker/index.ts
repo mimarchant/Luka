@@ -7,11 +7,11 @@ import { drizzle } from 'drizzle-orm/d1'
 import { Webhook } from 'standardwebhooks'
 import { validDate, today } from '../src/dates.ts'
 import { authorized, type AccessConfig } from './auth.ts'
-import { inbox, movements } from './schema.ts'
+import { inbox, movements, merchantCategories } from './schema.ts'
 
 import { importLines, present, category, entry } from './entries.ts'
 import { fetchMessage, ReadFailure } from './resend.ts'
-import { processPending, receive, resolveImport, deliveredTo, type ImportConfig } from './imports.ts'
+import { automaticMode, processPending, receive, resolveImport, deliveredTo, type ImportConfig } from './imports.ts'
 
 export interface Bindings extends AccessConfig, ImportConfig {
   GOOGLE_CLIENT_ID?: string
@@ -152,7 +152,7 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
         receiving: !!(RESEND_WEBHOOK_SECRET?.trim() && RESEND_INBOX?.trim()),
         reading: !!(RESEND_API_KEY?.trim() && BANK_SENDER?.trim()),
         transferSender: !!c.env.BANK_TRANSFER_SENDER?.trim(),
-        automatic: BANK_IMPORT_MODE === 'auto',
+        automatic: automaticMode(BANK_IMPORT_MODE),
         lastReceived,
       },
     })
@@ -210,11 +210,29 @@ export function createApp(check = authorized, read = fetchMessage, googleKeys?: 
     if (!data) return c.body(null, 400)
     const id = c.req.param('id')
     const method = id.startsWith('resend-') || id.startsWith('csv-') ? undefined : manualMethod(body)
-    const [row] = await drizzle(c.env.DB)
+    const db = drizzle(c.env.DB)
+    const update = db
       .update(movements)
       .set({ ...data, method })
-      .where(eq(movements.id, c.req.param('id')))
+      .where(eq(movements.id, id))
       .returning()
+    const remember =
+      (body as { remember?: unknown }).remember === true &&
+      id.startsWith('resend-') &&
+      data.amount < 0 &&
+      category(data.category) &&
+      data.category !== 'Sin categoría'
+    // Learn only from an explicit edit to a bank purchase. Use the original
+    // merchant in the rule even if the user edits its display name.
+    const [row] = remember
+      ? (await db.batch([
+          db.insert(merchantCategories)
+            .select(sql`SELECT merchant, ${data.category} FROM movements WHERE id=${id}
+              AND method IN ('Cuenta', 'Crédito', 'Débito') AND merchant != 'Avance en efectivo'`)
+            .onConflictDoUpdate({ target: merchantCategories.merchant, set: { category: data.category } }),
+          update,
+        ]))[1]
+      : await update
     return row ? c.json(present(row)) : c.body(null, 404)
   })
   app.delete('/api/movements/:id', async (c) => {

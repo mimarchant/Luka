@@ -161,7 +161,8 @@ h2 {
     linear-gradient(120deg, #072e32, #074740);
   position: relative;
   overflow: hidden;
-  height: 244px;
+  min-height: 222px;
+  gap: 20px;
   padding: 32px 36px;
   font-size: 16px;
 }
@@ -180,6 +181,7 @@ h2 {
   letter-spacing: 0.7px;
 }
 .balance strong {
+  overflow-wrap: anywhere;
   font-size: clamp(38px, 4.5vw, 54px);
   line-height: 1.3;
   letter-spacing: -0.045em;
@@ -265,6 +267,9 @@ h2 {
   width: 100%;
   min-height: 50px;
   text-align: left;
+}
+.track {
+  display: none;
 }
 .legend i {
   width: 11px;
@@ -468,7 +473,7 @@ dialog::backdrop {
     border-radius: 20px;
   }
   .balance {
-    height: 198px;
+    min-height: 174px;
     padding: 23px;
     font-size: 14px;
   }
@@ -502,23 +507,38 @@ dialog::backdrop {
     width: 37%;
     margin: 0;
   }
+  .breakdown:not(.expanded) .donut {
+    display: none;
+  }
   .breakdown:not(.expanded) .legend button {
-    min-height: 34px;
-    font-size: 12px;
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 8px 12px;
+    padding-block: 11px;
     border: 0;
   }
-  .breakdown:not(.expanded) .legend b {
+  .breakdown:not(.expanded) .legend i {
     display: none;
+  }
+  .breakdown:not(.expanded) .legend .track {
+    display: block;
+    grid-column: 1 / -1;
+    background: var(--line);
+    height: 6px;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .track span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
   }
   .legend i {
     width: 9px;
     height: 9px;
     border-radius: 3px;
   }
-  .breakdown:not(.expanded) .donut b {
-    font-size: clamp(14px, 3.7vw, 22px);
-    letter-spacing: -0.5px;
-  }
+
   .donut span {
     font-size: 11px;
   }
@@ -572,8 +592,11 @@ dialog::backdrop {
   .breakdown .distribution {
     gap: 4%;
   }
-  .breakdown:not(.expanded) .donut b {
-    font-size: 12px;
+  .stat span {
+    display: none;
+  }
+  .expanded .legend b {
+    min-width: 0;
   }
   .demo {
     padding-inline: 5px;

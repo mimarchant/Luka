@@ -97,7 +97,7 @@ export function parseStatement(csv: string, month: string, limit = today()): Lin
       const occurrence = (occurrences.get(id) ?? 0) + 1
       occurrences.set(id, occurrence)
       const category = [...categoryNames, 'Traspaso', 'Ingreso'].find(
-        (c) => c === row[group] && (amount > 0 || c !== 'Ingreso'),
+        (c) => c === row[group] && (amount > 0 ? c !== 'Sin categoría' : c !== 'Ingreso'),
       ) as Movement['category'] | undefined
       return {
         date,

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { FileSpreadsheet, Download, X } from '@lucide/vue'
 import { api } from '../private'
 import { useLedger } from '../store'
-import { categoryNames, kind } from '../ledger'
+import { categoryNames, refundCategories, kind } from '../ledger'
 import { batchLines, onStatement, exportCsv, parseStatement, reconcile, type Line } from '../statement'
 
 const store = useLedger()
@@ -205,7 +205,11 @@ function download() {
           <select v-model="line.category" :disabled="busy">
             <option v-if="line.amount > 0">Ingreso</option>
             <option>Traspaso</option>
-            <option v-for="name in categoryNames" :key="name" :value="name">
+            <option
+              v-for="name in line.amount > 0 ? refundCategories : categoryNames"
+              :key="name"
+              :value="name"
+            >
               {{ line.amount > 0 ? 'Devolución · ' : '' }}{{ name }}
             </option>
           </select>
