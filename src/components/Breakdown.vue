@@ -5,6 +5,7 @@ import { useLedger } from '../store'
 import { categories } from '../ledger'
 defineProps<{ expanded?: boolean }>()
 const store = useLedger()
+const active = computed(() => store.totals.breakdown.filter((item) => item.count > 0))
 const segments = computed(() => {
   let offset = 0
   const nonempty = store.totals.breakdown.filter((item) => item.share > 0)
@@ -30,7 +31,8 @@ const segments = computed(() => {
         <ArrowUpRight :size="19" />
       </button>
     </div>
-    <div class="distribution">
+    <p v-if="!active.length" class="py-6 muted">Aquí verás cuánto gastas en cada categoría.</p>
+    <div v-else class="distribution">
       <div class="donut">
         <svg aria-hidden="true" viewBox="0 0 120 120">
           <circle
@@ -48,14 +50,13 @@ const segments = computed(() => {
           />
         </svg>
         <span
-          >Gastos netos<b>{{ store.money(store.totals.expenses) }}</b></span
+          >Gastos netos<b>{{ store.money(store.totals.spend) }}</b></span
         >
       </div>
       <div class="legend">
         <button
-          v-for="item in store.totals.breakdown"
+          v-for="item in active"
           :key="item.name"
-          :disabled="!item.count"
           @click="store.navigate('Movimientos', item.name)"
         >
           <i :style="{ background: categories[item.name] }"></i>
@@ -66,13 +67,22 @@ const segments = computed(() => {
             ></span
           >
           <span class="percent">{{ Math.round(item.share * 100) }}%</span>
-          <b>{{ store.money(item.total) }}</b>
+          <b
+            >{{ item.total < 0 && !store.hidden ? '+' : ''
+            }}{{ store.money(Math.abs(item.total)) }}</b
+          >
+          <span class="track" aria-hidden="true">
+            <span
+              :style="{ width: item.share * 100 + '%', background: categories[item.name] }"
+            ></span>
+          </span>
           <ChevronRight v-if="expanded" :size="16" />
         </button>
       </div>
     </div>
     <small v-if="store.totals.breakdown.some((item) => item.total < 0)"
-      >Las devoluciones reducen el gasto. El gráfico distribuye solo los totales positivos.</small
+      >El signo + indica devoluciones a favor. Los porcentajes consideran solo categorías con gasto
+      neto positivo.</small
     >
   </section>
 </template>

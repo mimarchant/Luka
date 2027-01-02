@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownLeft, ArrowUpRight } from '@lucide/vue'
+import { ReceiptText, ChartPie } from '@lucide/vue'
 import { useLedger } from '../store'
 const store = useLedger()
 
@@ -22,7 +22,7 @@ const waves = Array.from(
 )
 </script>
 <template>
-  <section class="balance flex flex-col justify-between" aria-label="Balance mensual">
+  <section class="balance flex flex-col justify-between" aria-label="Gastos del mes">
     <svg class="waves" viewBox="0 0 700 245" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="gradient">
@@ -34,21 +34,23 @@ const waves = Array.from(
       <path v-for="d in waves" :key="d" :d="d" fill="none" stroke="url(#gradient)" stroke-width=".85" />
     </svg>
     <div class="relative">
-      <div class="flex items-center gap-3">Flujo del mes <span class="currency">CLP</span></div>
-      <strong class="block">{{ store.money(store.totals.balance) }}</strong>
-      <div class="text-xs">Ingresos menos gastos netos, sin traspasos.</div>
+      <div class="flex items-center gap-3">Gastos del mes <span class="currency">CLP</span></div>
+      <strong class="block">{{ store.money(store.totals.spend) }}</strong>
+      <div v-if="store.totals.expenses < 0" class="text-xs">
+        Devoluciones a favor por {{ store.money(-store.totals.expenses) }}
+      </div>
     </div>
     <div class="flex relative">
       <div class="stat">
-        <span><ArrowDownLeft :size="20" /></span>
+        <span><ReceiptText :size="18" /></span>
         <div>
-          Ingresos<b>{{ store.money(store.totals.income) }}</b>
+          Gastos<b>{{ store.totals.count }}</b>
         </div>
       </div>
       <div class="stat">
-        <span><ArrowUpRight :size="20" /></span>
+        <span><ChartPie :size="18" /></span>
         <div>
-          Gastos netos<b>{{ store.money(store.totals.expenses) }}</b>
+          Categoría principal<b>{{ store.totals.leading?.name ?? 'Sin gastos' }}</b>
         </div>
       </div>
     </div>

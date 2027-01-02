@@ -40,3 +40,24 @@ test('search ignores accents and respects the category filter', () => {
   assert.ok(matches(cafe, ' CAFE ', 'Alimentación'))
   assert.ok(!matches(cafe, 'cafe', 'Compras'))
 })
+
+test('monthly spending needs no income and includes uncategorized purchases exactly once', () => {
+  const rows = [{ category: 'Alimentación', amount: -23450 }]
+  const one = summarize(rows)
+  assert.equal(one.spend, 23450)
+  assert.equal(one.count, 1)
+  assert.equal(one.leading.name, 'Alimentación')
+  const totals = summarize([
+    ...rows,
+    { category: 'Ingreso', amount: 50000 },
+    { category: 'Traspaso', amount: -6000 },
+    { category: 'Sin categoría', amount: -1550 },
+    { category: 'Alimentación', amount: 5000 },
+  ])
+  assert.equal(totals.spend, 20000)
+  assert.equal(totals.count, 2)
+  assert.equal(totals.leading.total, 18450)
+  assert.equal(totals.breakdown[1].share, 1550 / 20000)
+  assert.equal(summarize([{ category: 'Ocio', amount: 150 }]).spend, 0)
+  assert.equal(summarize([]).leading, undefined)
+})

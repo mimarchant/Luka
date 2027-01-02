@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, useId } from 'vue'
+import { ref, useId, watch } from 'vue'
 import { Plus, X } from '@lucide/vue'
 import { useLedger } from '../store'
-import { kind, categoryNames, type Category, type Movement } from '../ledger'
+import { kind, categoryNames, refundCategories, type Category, type Movement } from '../ledger'
 import { today } from '../dates'
 defineProps<{ editor?: boolean }>()
 const title = useId()
@@ -12,15 +12,20 @@ const store = useLedger()
 const modal = ref<HTMLDialogElement>()
 const type = ref<ReturnType<typeof kind>>('Gasto')
 const account = ref('Manual')
+const remember = ref(false)
 const reveal = ref(false)
 const merchant = ref('')
 const amount = ref<number>()
 const date = ref(today())
 const category = ref<Category>('Alimentación')
+watch(type, (value) => {
+  if (value === 'Devolución' && category.value === 'Sin categoría') category.value = 'Compras'
+})
 const error = ref(false)
 const maxDate = ref(today())
 function open(row?: Movement) {
   error.value = deleting.value = false
+  remember.value = false
   editing.value = row
   reveal.value = !row || !store.hidden
   account.value = row?.method ?? 'Manual'
@@ -46,6 +51,7 @@ async function submit() {
         {
           date: date.value,
           account: account.value,
+          remember: remember.value && type.value === 'Gasto' && category.value !== 'Sin categoría',
           merchant: merchant.value.trim(),
           amount: ['Gasto', 'Traspaso saliente'].includes(type.value) ? -amount.value : amount.value,
           category:
@@ -65,7 +71,7 @@ async function submit() {
 }
 </script>
 <template>
-  <button v-if="!editor" class="add" @click="open()"><Plus :size="17" /> Registrar</button>
+  <button v-if="!editor" class="add" @click="open()"><Plus :size="17" /> Registrar gasto</button>
   <dialog ref="modal" :aria-labelledby="title" @cancel="store.saving && $event.preventDefault()">
     <form class="grid gap-4" @submit.prevent="submit">
       <div class="flex justify-between items-center">
@@ -149,9 +155,26 @@ async function submit() {
         /></label>
         <label v-if="type === 'Gasto' || type === 'Devolución'"
           >Categoría<select v-model="category">
-            <option v-for="name in categoryNames" :key="name">{{ name }}</option>
+            <option
+              v-for="name in type === 'Devolución' ? refundCategories : categoryNames"
+              :key="name"
+            >
+              {{ name }}
+            </option>
           </select></label
         >
+        <label
+          class="remember"
+          v-if="
+            editing?.id.startsWith('resend-') &&
+            ['Cuenta', 'Crédito', 'Débito'].includes(editing.method) &&
+            editing.merchant !== 'Avance en efectivo' &&
+            type === 'Gasto' &&
+            category !== 'Sin categoría'
+          "
+        >
+          <input type="checkbox" v-model="remember" /> Recordar categoría para este comercio
+        </label>
       </template>
       <p v-if="error" role="alert">
         No pudimos confirmar el registro. Revisa tus movimientos antes de volver a intentarlo.
@@ -213,6 +236,16 @@ select {
   padding: 10px;
   font-size: 16px;
   margin-top: 5px;
+}
+.remember {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.remember input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
 }
 @media (max-width: 650px) {
   .heading > .add {

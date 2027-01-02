@@ -84,11 +84,27 @@ function resume() {
     store.refresh()
   }
 }
+let timer: number
 onMounted(() => {
+  timer = window.setInterval(() => {
+    if (
+      connection.value?.automatic &&
+      !document.hidden &&
+      !store.saving &&
+      !busy.value &&
+      !document.querySelector('dialog[open]')
+    ) {
+      store.syncPurchases()
+      update()
+    }
+  }, 60000)
   update()
   document.addEventListener('visibilitychange', resume)
 })
-onUnmounted(() => document.removeEventListener('visibilitychange', resume))
+onUnmounted(() => {
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', resume)
+})
 </script>
 <template>
   <button class="demo flex items-center gap-1" aria-label="Avisos del banco" @click="open">
@@ -121,7 +137,7 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
       <template v-if="item.status === 'review'">
         <div class="flex justify-between gap-2">
           <b class="wrap-anywhere">{{ item.merchant }}</b>
-          <b class="whitespace-nowrap">{{ store.money(item.amount) }}</b>
+          <b class="whitespace-nowrap">{{ store.money(Math.abs(item.amount)) }}</b>
         </div>
         <small v-if="item.date"
           >{{ item.date.split('-').reverse().join('/') }} · {{ item.purchaseTime }} ·
@@ -159,6 +175,7 @@ onUnmounted(() => document.removeEventListener('visibilitychange', resume))
           v-if="
             item.method !== 'Transferencia' &&
             item.merchant !== 'Avance en efectivo' &&
+            item.category !== 'Sin categoría' &&
             item.category !== 'Traspaso'
           "
           class="flex items-center gap-2 my-3"

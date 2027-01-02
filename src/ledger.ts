@@ -5,9 +5,13 @@ export const categories = {
   Compras: '#589ef8',
   Ocio: '#f57791',
   Servicios: '#63cbe2',
+  'Sin categoría': '#94a3b8',
 } as const
 export type Category = keyof typeof categories
 export const categoryNames = Object.keys(categories) as Category[]
+
+// D1 supports this placeholder only for outgoing purchases.
+export const refundCategories = categoryNames.filter((name) => name !== 'Sin categoría')
 
 export interface Movement {
   id: string
@@ -37,7 +41,10 @@ export function summarize(rows: Movement[]) {
   const expenses = breakdown.reduce((sum, row) => sum + row.total, 0)
   const positive = breakdown.reduce((sum, row) => sum + Math.max(0, row.total), 0)
   for (const item of breakdown) if (item.total > 0) item.share = item.total / positive
-  return { income, expenses, balance: income - expenses, breakdown }
+  const spend = Math.max(0, expenses)
+  const count = rows.filter((row) => kind(row) === 'Gasto').length
+  const leading = breakdown.find((item) => item.total > 0)
+  return { income, expenses, balance: income - expenses, breakdown, spend, count, leading }
 }
 
 const formatter = new Intl.NumberFormat('es-CL', { currency: 'CLP', style: 'currency' })

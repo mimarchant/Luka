@@ -2,6 +2,7 @@ export interface Received {
   id: string
   from: string
   subject: string
+  authentication?: { dmarc?: string } | null
   received_for?: string[]
   to?: string[]
   text?: string | null

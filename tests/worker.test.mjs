@@ -154,6 +154,7 @@ test('signed forwarded mail, review, auto mode, duplicates and recovery', async 
   let fail = false
   let mail = {
     from: 'Banco <alerts@example.org>',
+    authentication: { dmarc: 'pass' },
     subject: 'Cargo en Cuenta',
     received_for: [address],
     to: [env.OWNER_EMAIL],
@@ -193,6 +194,10 @@ test('signed forwarded mail, review, auto mode, duplicates and recovery', async 
   assert.equal((await decide('review')).status, 409)
   assert.equal((await list())[0].amount, -12990)
   assert.equal((await list())[0].category, 'Ocio')
+  config.BANK_IMPORT_MODE = 'verified'
+  await deliver('review')
+  assert.equal((await list()).length, 1)
+  assert.equal((await pending()).length, 0)
   config.BANK_IMPORT_MODE = 'auto'
   await deliver('same-purchase')
   assert.equal((await pending())[0].reason, 'duplicate')
@@ -685,4 +690,66 @@ test('each sender is restricted to its own notices and rejected messages stay re
   const mixed = await deliver('mixed', config.BANK_TRANSFER_SENDER, { ...transfer, text: credit.text })
   assert.equal(mixed.status, 'unsupported')
   assert.equal(mixed.amount, null)
+})
+
+test('verified Gmail purchases count immediately, stay unique and learn an edited category', async () => {
+  const { receive } = await import('../worker/imports.ts')
+  const config = {
+    ...env,
+    BANK_IMPORT_MODE: 'verified',
+    RESEND_API_KEY: 'local',
+    BANK_SENDER: 'bank@example.org',
+    RESEND_INBOX: 'inbox@example.org',
+  }
+  const send = (id, price, extra = {}) =>
+    receive(config, id, async () => ({
+      id,
+      from: 'Bank <bank@example.org>',
+      authentication: { dmarc: 'pass' },
+      received_for: [config.RESEND_INBOX, config.OWNER_EMAIL],
+      to: [config.RESEND_INBOX],
+      subject: 'Cargo en Cuenta',
+      text: `Se ha realizado una compra por $${price} con cargo a Cuenta ****0000 en LOCAL NUEVO el 08/11/2024 12:40.`,
+      ...extra,
+    }))
+  const get = (id) => env.DB.prepare('SELECT * FROM inbox WHERE email_id=?').bind(id).first()
+  const rows = async () => (await call('GET', undefined, path + '?month=2024-11')).json()
+  await send('new-local', '7.990')
+  assert.equal((await get('new-local')).status, 'imported')
+  assert.equal((await get('new-local')).merchant, null)
+  assert.equal((await rows())[0].category, 'Sin categoría')
+  assert.equal((await rows())[0].amount, -7990)
+  assert.equal(await send('new-local', '7.990'), false)
+  await send('repeat-local', '7.990')
+  assert.equal((await get('repeat-local')).reason, 'duplicate')
+  assert.equal((await rows()).length, 1)
+  const change = await call('PUT', { ...(await rows())[0], category: 'Ocio', remember: true }, path + '/resend-new-local')
+  assert.equal(change.status, 200)
+  assert.equal((await change.json()).category, 'Ocio')
+  await send('next-local', '8.990')
+  assert.equal((await rows()).length, 2)
+  assert.equal((await rows()).find((r) => r.amount === -8990).category, 'Ocio')
+  await send('card', '5.900', {
+    subject: 'Compra con Tarjeta de Crédito',
+    text: 'Se ha realizado una compra por $5.900 con Tarjeta de Crédito ****0000 en JUMBO el 09/11/2024 15:25.',
+  })
+  assert.equal((await rows())[0].category, 'Alimentación')
+  assert.equal((await rows())[0].method, 'Crédito')
+  const unsafe = [
+    { authentication: null, headers: { 'Authentication-Results': 'dmarc=pass' } },
+    { authentication: { dmarc: 'fail' } },
+    { received_for: [config.RESEND_INBOX] },
+    { received_for: [config.RESEND_INBOX, 'other@example.org'] },
+    { received_for: [config.OWNER_EMAIL, config.RESEND_INBOX, 'other@example.org'] },
+    { to: [config.RESEND_INBOX, config.OWNER_EMAIL] },
+    { to: ['unknown@example.org'] },
+  ]
+  for (const [i, extra] of unsafe.entries()) {
+    await send('review-only-' + i, '1.500', extra)
+    assert.equal((await get('review-only-' + i)).status, 'review')
+  }
+  assert.equal((await rows()).length, 3)
+  assert.equal((await call('POST', { ...expense, amount: 100, category: 'Sin categoría' })).status, 400)
+  const info = await app.request(origin + '/api/imports?summary=1', {}, config)
+  assert.equal((await info.json()).connection.automatic, true)
 })

@@ -3,6 +3,7 @@ import { ref, computed, nextTick } from 'vue'
 import {
   ArrowRight,
   ArrowRightLeft,
+  Tag,
   ShoppingBag,
   ShoppingCart,
   House,
@@ -24,12 +25,13 @@ const icons = {
   Compras: ShoppingBag,
   Ocio: Popcorn,
   Servicios: Zap,
+  'Sin categoría': Tag,
   Ingreso: Wallet,
   Traspaso: ArrowRightLeft,
 }
 const props = defineProps<{ compact?: boolean }>()
 const store = useLedger()
-const rows = computed(() => (props.compact ? store.rows.slice(0, 5) : store.visible))
+const rows = computed(() => (props.compact ? store.rows.filter((row) => kind(row) === 'Gasto').slice(0, 5) : store.visible))
 const selected = ref<Movement>()
 const dialog = ref<HTMLDialogElement>()
 const dateFormat = new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', timeZone: 'UTC' })
@@ -41,6 +43,7 @@ function color(row: Movement) {
       : categories[row.category]
 }
 function amount(row: Movement) {
+  if (kind(row) === 'Gasto') return store.money(Math.abs(row.amount))
   return (row.amount > 0 && !store.hidden ? '+' : '') + store.money(row.amount)
 }
 const editor = ref<InstanceType<typeof NewEntry>>()
@@ -65,7 +68,7 @@ async function change(id: string, category: Category) {
 <template>
   <section class="panel activity">
     <div v-if="compact" class="flex justify-between items-center">
-      <h2>Últimos movimientos</h2>
+      <h2>Últimos gastos</h2>
       <button class="link" @click="store.navigate('Movimientos')">
         Ver todos <ArrowRight :size="16" />
       </button>
@@ -90,7 +93,8 @@ async function change(id: string, category: Category) {
         </option>
       </select>
     </div>
-    <p v-if="!store.rows.length" class="py-10 text-center">Aún no hay movimientos este mes.</p>
+    <p v-if="compact && !rows.length" class="py-6 text-center muted">Aún no hay gastos este mes.</p>
+    <p v-else-if="!store.rows.length" class="py-10 text-center">Aún no hay movimientos este mes.</p>
     <p v-else-if="!rows.length" class="py-10 text-center">
       Sin resultados.
       <button class="link" @click="store.navigate('Movimientos')">Limpiar filtros</button>

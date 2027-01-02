@@ -33,7 +33,10 @@ const localTime = new Intl.DateTimeFormat('es-CL', {
     <p v-if="connection.reading">
       {{ connection.transferSender ? 'Remitentes configurados para compras y transferencias.' : 'Remitente de transferencias sin configurar.' }}
     </p>
-    <p v-if="connection.automatic">Registro automático habilitado para compras compatibles.</p>
+    <p v-if="connection.automatic">
+      Las compras verificadas se registran solas. Revisa aquí los posibles duplicados, avances y
+      transferencias.
+    </p>
     <p v-else>Revisión manual activa.</p>
   </section>
   <details class="mt-2">
@@ -52,7 +55,7 @@ const localTime = new Intl.DateTimeFormat('es-CL', {
       <template v-if="result">
         <div class="flex justify-between gap-2">
           <b>{{ result.merchant }}</b
-          ><b>{{ store.money(result.amount) }}</b>
+          ><b>{{ store.money(Math.abs(result.amount)) }}</b>
         </div>
         <p>{{ result.method }} · {{ result.category || 'Categoría por elegir' }}</p>
         <p v-if="result.date">

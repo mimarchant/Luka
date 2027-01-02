@@ -25,9 +25,31 @@ export function deliveredTo(mail: Pick<Received, 'received_for' | 'to'>, address
 }
 
 function senderMatches(from: string, expected: string) {
-  if (typeof from !== 'string') return false
+  if (typeof from !== 'string' || /[\r\n]/.test(from)) return false
   const address = /^[^<>@,]*<([^<>]+)>$/.exec(from.trim())?.[1] ?? from.trim()
   return address.toLowerCase() === expected.trim().toLowerCase()
+}
+
+// The webhook signature authenticates Resend. Only trust its top-level receiving
+// results, never Authentication-Results or other headers supplied by the sender.
+export function automaticMode(mode?: string) {
+  return mode === 'verified' || mode === 'auto'
+}
+
+function verifiedForward(mail: Received, owner: string, inbox: string) {
+  if (!owner?.trim() || owner.trim().toLowerCase() === inbox.toLowerCase()) return false
+  if (mail.authentication?.dmarc !== 'pass') return false
+  const recipients = mail.received_for
+  if (!Array.isArray(recipients) || !Array.isArray(mail.to) || mail.to.length !== 1) return false
+
+  // deliveredTo already established the inbox in received_for. Some forwarders
+  // preserve the original To, others rewrite it and include both delivery hops.
+  if (senderMatches(mail.to[0], owner)) return recipients.length === 1
+  return (
+    senderMatches(mail.to[0], inbox) &&
+    recipients.length === 2 &&
+    recipients.some((address) => senderMatches(address, owner))
+  )
 }
 
 // Both actions are conditional on the same pending state in a D1 transaction.
@@ -49,6 +71,7 @@ export async function resolveImport(
     if (
       remember &&
       choice !== 'Traspaso' &&
+      choice !== 'Sin categoría' &&
       review.method !== 'Transferencia' &&
       review.merchant !== 'Avance en efectivo'
     )
@@ -129,29 +152,24 @@ export async function processPending(env: ImportConfig, id: string, read = fetch
         .bind(merchant)
         .first<string>('category')
   const category = remembered ?? purchase.category
-  // An opt-in forwarding rule is a trust decision. A Svix signature alone authenticates only Resend.
   const auto =
     !purchase.reviewOnly &&
-    env.BANK_IMPORT_MODE === 'auto' &&
-    !!category &&
-    !!env.OWNER_EMAIL &&
-    mail.received_for?.length === 1 &&
-    mail.to?.length === 1 &&
-    mail.to[0].toLowerCase() === env.OWNER_EMAIL.toLowerCase() &&
-    env.OWNER_EMAIL.toLowerCase() !== env.RESEND_INBOX.toLowerCase() &&
-    /^(Cargo en Cuenta|Compra con Tarjeta de (Crédito|Débito))$/i.test(mail.subject)
+    automaticMode(env.BANK_IMPORT_MODE) &&
+    (env.BANK_IMPORT_MODE === 'verified' || !!category) &&
+    verifiedForward(mail, env.OWNER_EMAIL, env.RESEND_INBOX)
   const key = 'resend-' + id
   const insert = env.DB.prepare(
     `INSERT INTO movements(id,date,merchant,amount,method,category,purchase_time)
     SELECT ?,?,?,?,?,?,? WHERE ?=1 AND EXISTS(SELECT 1 FROM inbox WHERE email_id=? AND status='received')
-    AND NOT EXISTS(SELECT 1 FROM movements WHERE date=? AND amount=? AND merchant=? COLLATE NOCASE)`,
+    AND NOT EXISTS(SELECT 1 FROM movements WHERE date=? AND amount=?
+      AND (merchant=? COLLATE NOCASE OR purchase_time IS NULL))`,
   ).bind(
     key,
     date,
     merchant,
     amount,
     method,
-    category,
+    category ?? 'Sin categoría',
     purchaseTime,
     auto ? 1 : 0,
     id,

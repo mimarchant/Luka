@@ -27,3 +27,8 @@ export const inbox = sqliteTable('inbox', {
     .notNull()
     .default(sql`(unixepoch())`),
 })
+
+export const merchantCategories = sqliteTable('merchant_categories', {
+  merchant: text('merchant').primaryKey(),
+  category: text('category').notNull(),
+})
